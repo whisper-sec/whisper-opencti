@@ -104,7 +104,7 @@ also accepted in a mounted `config.yml` (see
 | Env var | Required | Default | Description |
 | --- | --- | --- | --- |
 | `WHISPER_API_URL` | yes | - | Base URL of the Whisper graph API, typically `https://graph.whisper.security`. The connector POSTs Cypher queries to `<api_url>/api/query`. |
-| `WHISPER_API_KEY` | yes | - | Your Whisper API key. Sent in the `X-API-Key` header on every request. Never logged. |
+| `WHISPER_API_KEY` | yes | - | Your Whisper API key. Sent in the `X-API-Key` header on every request. Never logged. Use a dedicated key for this connector: create one on the [API keys page](https://console.whisper.security/api-keys). |
 | `WHISPER_MAX_TLP` | no | `TLP:AMBER+STRICT` | Maximum TLP marking the connector will enrich. Observables marked above this level are skipped with a `WhisperTlpError` status. Allowed values: `TLP:WHITE`, `TLP:CLEAR`, `TLP:GREEN`, `TLP:AMBER`, `TLP:AMBER+STRICT`, `TLP:RED`. |
 
 ## Deployment
