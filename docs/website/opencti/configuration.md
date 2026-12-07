@@ -11,6 +11,13 @@ server. Get yours from your Whisper account; if you don't have one, sign
 up at [whisper.security](https://www.whisper.security). The key is sent in
 the `X-API-Key` header on every query and is never written to logs.
 
+Create a dedicated API key for the connector on the
+[API keys page](https://console.whisper.security/api-keys) and use it
+only here. Usage is then reported per integration, and you can revoke the
+connector's access without touching your other keys. Every request also
+carries `User-Agent: whisper-opencti/<version>`, `X-Whisper-Client:
+whisper-opencti` and `X-Whisper-Client-Version: <version>`.
+
 ## OpenCTI settings
 
 | Variable | Required | Default | Description |

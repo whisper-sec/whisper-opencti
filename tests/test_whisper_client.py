@@ -297,3 +297,24 @@ def test_execute_cypher_429_emits_info_log_per_retry(caplog):
     # Retry-After value must surface in the log so admins can see how long
     # Whisper asked us to back off for.
     assert all("Retry-After=0" in r.getMessage() for r in rate_limit_lines)
+
+
+@responses.activate
+def test_every_request_identifies_the_connector(client, monkeypatch):
+    monkeypatch.setenv("CONNECTOR_VERSION", "1.2.3")
+    responses.add(responses.POST, URL, json=_ok(), status=200)
+    client.execute_cypher("MATCH (n) RETURN n LIMIT 1")
+    headers = responses.calls[0].request.headers
+    assert headers["User-Agent"] == "whisper-opencti/1.2.3"
+    assert headers["X-Whisper-Client"] == "whisper-opencti"
+    assert headers["X-Whisper-Client-Version"] == "1.2.3"
+
+
+@responses.activate
+def test_client_version_is_dev_when_the_image_did_not_set_one(client, monkeypatch):
+    monkeypatch.delenv("CONNECTOR_VERSION", raising=False)
+    responses.add(responses.POST, URL, json=_ok(), status=200)
+    client.execute_cypher("MATCH (n) RETURN n LIMIT 1")
+    headers = responses.calls[0].request.headers
+    assert headers["User-Agent"] == "whisper-opencti/dev"
+    assert headers["X-Whisper-Client-Version"] == "dev"

@@ -1,4 +1,5 @@
 import logging
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,6 +19,16 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_BACKOFF = 0.5
 CYPHER_PATH = "/api/query"
+CLIENT_NAME = "whisper-opencti"
+
+
+def _client_version() -> str:
+    """Connector version, as the image build stamps it into the environment.
+
+    The Dockerfile sets ``CONNECTOR_VERSION`` from its ``VERSION`` build arg
+    (default ``dev``); a source run without it reports ``dev`` as well.
+    """
+    return os.environ.get("CONNECTOR_VERSION") or "dev"
 
 
 @dataclass(frozen=True)
@@ -125,6 +136,9 @@ class WhisperClient:
     def _headers(self) -> dict[str, str]:
         return {
             "X-API-Key": self._api_key,
+            "User-Agent": f"{CLIENT_NAME}/{_client_version()}",
+            "X-Whisper-Client": CLIENT_NAME,
+            "X-Whisper-Client-Version": _client_version(),
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
