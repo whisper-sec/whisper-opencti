@@ -10,15 +10,15 @@ from src.connector.catalog import (
 )
 
 
-def test_procedures_for_ip_domain_includes_all_three():
-    for entity_type in ("IPv4-Addr", "IPv6-Addr", "Domain-Name"):
+def test_procedures_for_ipv4_and_domain_includes_all_three():
+    for entity_type in ("IPv4-Addr", "Domain-Name"):
         names = {p.name for p in procedures_for(entity_type)}
         assert names == {"whisper.identify", "whisper.assess", "whisper.explain"}
 
 
-def test_procedures_for_asn_excludes_identify():
-    # whisper.identify returns nothing for a bare ASN, so it is not applied.
-    names = {p.name for p in procedures_for("Autonomous-System")}
+@pytest.mark.parametrize("entity_type", ["IPv6-Addr", "Autonomous-System"])
+def test_identify_is_skipped_where_it_never_answers(entity_type):
+    names = {p.name for p in procedures_for(entity_type)}
     assert names == {"whisper.assess", "whisper.explain"}
 
 

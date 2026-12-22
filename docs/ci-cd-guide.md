@@ -26,6 +26,7 @@ This guide explains the whisper-opencti CI/CD architecture, how to work with it 
 - [Connector Verified Linter](#connector-verified-linter)
 - [Tests Connectors (Upstream Parity)](#tests-connectors-upstream-parity)
 - [Unused Dependencies Check](#unused-dependencies-check)
+- [Live Smoke Test](#live-smoke-test)
 - [PR Hygiene Checks](#pr-hygiene-checks)
 - [Release Workflow](#release-workflow)
 - [Local Development](#local-development)
@@ -42,9 +43,9 @@ This guide explains the whisper-opencti CI/CD architecture, how to work with it 
 ---
 
 ## Overview
-<!-- source: .github/workflows/*.yml (7 files), verified: read all 7 workflow files in full (2026-07-18); re-read ci-tests-connectors.yml in full after its change, date: 2026-10-16 -->
+<!-- source: .github/workflows/*.yml (9 files), verified: read every workflow file in full; date: 2026-12-22 -->
 
-The whisper-opencti repository uses **GitHub Actions** for continuous integration and delivery, across **8 workflows**. Several of them deliberately replicate checks from upstream `OpenCTI-Platform/connectors` (tracked under issue #89) — this repo is the standalone development home of a connector that gets ported upstream to `internal-enrichment/whisper/`, so CI here is built to catch anything that would fail upstream's own CI before that port happens. Do not "modernize" or diverge this toolchain from upstream without a deliberate decision — for example, the Tests Connectors job always tests the pins we ship, and a separate job looks ahead at the newest `pycti` (see [Tests Connectors](#tests-connectors-upstream-parity)). See [Pipeline Map](#pipeline-map) for the full list of workflows.
+The whisper-opencti repository uses **GitHub Actions** for continuous integration and delivery, across **9 workflows**. Several of them deliberately replicate checks from upstream `OpenCTI-Platform/connectors` (tracked under issue #89) — this repo is the standalone development home of a connector that gets ported upstream to `internal-enrichment/whisper/`, so CI here is built to catch anything that would fail upstream's own CI before that port happens. Do not "modernize" or diverge this toolchain from upstream without a deliberate decision — for example, the Tests Connectors job always tests the pins we ship, and a separate job looks ahead at the newest `pycti` (see [Tests Connectors](#tests-connectors-upstream-parity)). See [Pipeline Map](#pipeline-map) for the full list of workflows.
 
 ### Key Components
 
@@ -57,6 +58,10 @@ The whisper-opencti repository uses **GitHub Actions** for continuous integratio
 
 - **PR hygiene** (`gh-do-not-merge-label.yml`, `gh-pr-check-conventions.yml`)
   - Blocks merge on a `do not merge` label, unsigned commits, or a non-conventional PR title
+
+- **Live smoke test** (`integration.yml`): Runs weekly (Mondays 06:00 UTC) and on demand
+  - Runs every production query once against the live Whisper graph and checks the response keys
+  - Not a gate on pull requests; see [Live Smoke Test](#live-smoke-test)
 
 - **Auto-tag** (`auto-tag.yml`): Runs on push to `main`
   - Computes the next version from the merged PR's `release:*` label and pushes the tag
@@ -82,9 +87,12 @@ The whisper-opencti repository uses **GitHub Actions** for continuous integratio
 | Connector Verified Linter | `.github/workflows/ci-connector-verified-linter.yml` | `pull_request` (any); push to `main`/`develop` | Stages the repo into a synthetic `internal-enrichment/whisper/` monorepo layout, runs upstream's `connector-linter` tool (installed via pip from `OpenCTI-Platform/connectors`), fails on any `::error` annotation not covered by `.github/vclint-allowlist.txt` |
 | Tests Connectors | `.github/workflows/ci-tests-connectors.yml` | push to `main`/`develop`; `pull_request`; daily cron `0 6 * * *` (UTC); `workflow_dispatch` | Job `test` replicates upstream's `run_test.sh`: isolated `uv` venv, installs `tests/test-requirements.txt` (the pins we ship), `uv pip check`, pytest with coverage. Job `pycti-drift` (cron and manual runs only) runs the same tests against `connectors-sdk@master` and the `pycti` it declares; a lag is a warning, a test failure is red. |
 | Unused Dependencies (warning) | `.github/workflows/ci-unused-deps.yml` | push to `main`/`develop`; PR to `main`/`develop` | Runs `deptry` against `src/` vs `src/requirements.txt`; posts findings to the job summary as warnings. **Never fails the build** (warning-only, matches upstream) |
+| Live smoke test | `.github/workflows/integration.yml` | weekly cron `0 6 * * 1` (UTC); `workflow_dispatch` | One job, `smoke`: runs `python -m tests.integration.smoke` with the secret `WHISPER_INTEGRATION_TEST_KEY` as `WHISPER_API_KEY`. Without the secret it warns and tests nothing. Read-only (`contents: read`). |
 | Do Not Merge label check | `.github/workflows/gh-do-not-merge-label.yml` | PR `opened`/`reopened`/`labeled`/`unlabeled`/`synchronize` | Fails if the PR carries a `do not merge` label |
 | PR conventions checks | `.github/workflows/gh-pr-check-conventions.yml` | PR `opened`/`edited`/`reopened`/`ready_for_review`/`synchronize` | 3 jobs: `check-signed-commits` (blocking), `check-pr-issue` (advisory here, `continue-on-error: true`), `check-pr-title-convention` (blocking, skipped for `renovate[bot]`) |
-| Auto-tag | `.github/workflows/auto-tag.yml` | push to `main` | Reads the merged PR's `release:major`/`minor`/`patch`/`skip` label (none means patch), computes the next version with `tools/next_version.py`, pushes an annotated tag. No-op on a commit that already has a version tag |
+| Auto-tag | `.github/workflows/integration.yml` | Weekly live smoke test of the production queries |
+| `tests/integration/smoke.py` | The smoke test script run by `integration.yml` |
+| `.github/workflows/auto-tag.yml` | push to `main` | Reads the merged PR's `release:major`/`minor`/`patch`/`skip` label (none means patch), computes the next version with `tools/next_version.py`, pushes an annotated tag. No-op on a commit that already has a version tag |
 | Release | `.github/workflows/release.yml` | push of tag `v*` | Builds linux/amd64 + linux/arm64 image, pushes to `ghcr.io/whisper-sec/whisper-opencti`, signs it, attaches and verifies an SBOM attestation, creates a GitHub Release with auto-generated notes |
 
 ---
@@ -224,16 +232,9 @@ PYTHONPATH=. pylint ../../../src ../../../tests \
 
 **Tool**: pytest
 
-**Test Count**: 235 cases (`.venv-sdk/bin/python -m pytest --collect-only -q`, checked 2026-07-18 - see `docs/TESTING.md`'s Test Pyramid)
+**Test count**: run `pytest --collect-only -q`. This guide does not record a number. See `docs/TESTING.md`'s Test Pyramid.
 
-**Test Files**:
-- `tests/test_connector.py` - End-to-end connector behavior
-- `tests/test_converter_to_stix.py` - STIX object mapping
-- `tests/test_queries.py` - Cypher query generation
-- `tests/test_result_parser.py` - Result parsing
-- `tests/test_whisper_client.py` - HTTP client + retries
-- `tests/test_settings.py` - Configuration validation
-- `tests/test_main.py` - Startup/entrypoint
+**Test files** (one per source module, in `tests/`): `test_connector.py` (the callback end to end), `test_lookups.py` (quota rules), `test_notes.py`, `test_queries.py`, `test_result_parser.py`, `test_catalog.py`, `test_converter_to_stix.py`, `test_whisper_client.py`, `test_settings.py`, `test_main.py`, `test_next_version.py`, `test_smoke_checks.py`. `tests/integration/smoke.py` is not collected; see [Live Smoke Test](#live-smoke-test).
 
 **If it fails**:
 ```bash
@@ -276,6 +277,27 @@ addopts = "-ra"
 docker build -t whisper-opencti:test .    # Build locally to see full error
 docker build --no-cache -t whisper-opencti:test .  # Fresh build
 ```
+
+---
+
+## Live Smoke Test
+<!-- source: .github/workflows/integration.yml, tests/integration/smoke.py; verified: read both in full; date: 2026-12-22 -->
+
+**What it does**: runs every production query once against the live Whisper graph and checks that each answer still has the columns the connector reads, and that the key ones hold a value. Unit tests mock the API, so a renamed response key or a removed procedure shows up here first. It is a tripwire, not a regression suite, and does not compare data.
+
+**When it runs**: Mondays 06:00 UTC and on `workflow_dispatch`. It does not run on pull requests, because it spends quota and needs a secret.
+
+**Steps**:
+
+1. Checks that the secret `WHISPER_INTEGRATION_TEST_KEY` is set. If not, prints a warning that nothing was tested and skips the rest, so the job stays green.
+2. Checks out the repo, sets up Python 3.11, installs `libmagic1` and `src/requirements.txt`.
+3. Runs `python -m tests.integration.smoke`, with the secret passed as `WHISPER_API_KEY`.
+
+**Output**: one line per query: `ok`, `FAILED` or `not in plan`. A failure becomes an `::error` annotation naming the query and the response key, and the job exits `1`. A query the key's plan does not include is reported and does not fail the run.
+
+**Secret**: `WHISPER_INTEGRATION_TEST_KEY` is a key of its own, so the run never spends the quota of a key people use. To run it locally, see `docs/TESTING.md`.
+
+**If it fails**: read the annotation. A missing response key means the API changed or a procedure was renamed: fix the query in `src/connector/queries.py` or `catalog.py` and the matching check in `tests/integration/smoke.py`. A transport error means the API was unreachable. Re-run with `workflow_dispatch`.
 
 ---
 
@@ -463,7 +485,7 @@ make qa-clean        # Stop + wipe
 ### Running Tests
 
 ```bash
-make test                              # Run all 235 tests
+make test                              # Run all tests
 pytest                                 # Same
 pytest tests/test_connector.py          # Single file
 pytest tests/test_connector.py::test_name  # Single test
@@ -640,16 +662,17 @@ All three must be in sync for consistency.
 ---
 
 ## Secrets & Env
-<!-- source: .github/workflows/*.yml (grepped for `secrets\.`), .gitignore, verified: grep across all 7 workflow files, date: 2026-07-18 -->
+<!-- source: .github/workflows/*.yml (grepped for `secrets\.`), .gitignore, verified: grep across all workflow files, date: 2026-12-22 -->
 
-CI needs exactly two tokens; everything else the pipelines touch is either public or generated at runtime.
+CI uses three secrets; everything else the pipelines touch is either public or generated at runtime.
 
 | Name | Purpose | Stored in |
 |---|---|---|
 | `GHCR_PUSH_TOKEN` | Authenticates the push to `ghcr.io` (image, signature, SBOM) and the GitHub Release creation in `release.yml`, and the tag push in `auto-tag.yml` (a tag pushed with `GITHUB_TOKEN` would not start `release.yml`) | GitHub Actions repository secret |
+| `WHISPER_INTEGRATION_TEST_KEY` | A Whisper API key used only by `integration.yml` (passed to the smoke test as `WHISPER_API_KEY`). A key of its own, so the run does not spend the quota of a key people use. | GitHub Actions repository secret |
 | `GITHUB_TOKEN` | Default Actions token; used in `gh-pr-check-conventions.yml` for `gh pr view` (linked-issue check) and to create the PR-title check run | Auto-provided by GitHub Actions per run — not a repo-configured secret |
 
-No workflow reads `WHISPER_API_KEY`, an OpenCTI token, or any other value from `.env` / `config.yml` — those are strictly local/QA-stack concerns (`.env` and `config.yml` are both gitignored and never committed; only the placeholder-valued `.env.example` / `config.yml.sample` are committed). See [Local Development → Setup](#setup) here, and the `docs/DEVELOPMENT.md` Env Vars section, for the local/QA-stack variable list.
+No workflow reads `WHISPER_API_KEY` from the repository, an OpenCTI token, or any other value from `.env` / `config.yml` — those are strictly local/QA-stack concerns (`.env` and `config.yml` are both gitignored and never committed; only the placeholder-valued `.env.example` / `config.yml.sample` are committed). See [Local Development → Setup](#setup) here, and the `docs/DEVELOPMENT.md` Env Vars section, for the local/QA-stack variable list.
 
 ---
 
