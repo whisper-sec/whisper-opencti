@@ -11,7 +11,7 @@
 # local dev experience; black-profile output is functionally identical to
 # 7.0.0 for our import shapes. CI mirrors upstream's split-venv pattern.
 astroid==3.3.5
-black==26.3.1
+black==26.10.1
 flake8>=7,<8
 isort==5.13.2
 pylint==3.3.1
