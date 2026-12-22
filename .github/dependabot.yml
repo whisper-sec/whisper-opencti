@@ -1,0 +1,23 @@
+# Keeps the workflow action pins current (tags and commit SHAs alike).
+#
+# Python dependencies are deliberately not listed: pycti and the connectors-sdk
+# commit in src/requirements.txt have to move together, which Dependabot cannot
+# do. The `pycti-drift` job in ci-tests-connectors.yml reports that lag instead.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    commit-message:
+      # The PR title check accepts a title without an issue number only when
+      # the scope is `deps`.
+      prefix: chore
+      include: scope
+    labels:
+      - dependencies
+    groups:
+      actions:
+        patterns:
+          - "*"

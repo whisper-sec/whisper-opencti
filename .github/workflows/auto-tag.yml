@@ -1,0 +1,74 @@
+name: Auto-tag
+
+# Turns a merge into `main` into a release: computes the next version from the
+# merged pull request's `release:*` label and pushes an annotated tag, which
+# starts release.yml.
+#
+#   release:major   v1.4.2 -> v2.0.0
+#   release:minor   v1.4.2 -> v1.5.0
+#   release:patch   v1.4.2 -> v1.4.3
+#   release:skip    no tag
+#   (no label)      patch
+#
+# The version logic lives in tools/next_version.py, where it is unit tested.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  # Two merges in quick succession must not compute the same next version.
+  group: auto-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag the merged release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the last version comes from the reachable tags.
+          fetch-depth: 0
+          # A tag pushed with the default GITHUB_TOKEN does not start other
+          # workflows, so release.yml would never run. This token does.
+          token: ${{ secrets.GHCR_PUSH_TOKEN }}
+
+      - name: Compute and push the next version tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # Re-running this workflow on a commit that already carries a version
+          # tag is a no-op.
+          existing="$(git tag --points-at "$GITHUB_SHA" --list 'v*')"
+          if [ -n "$existing" ]; then
+            echo "Already tagged: ${existing//$'\n'/ }" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            --jq 'map(select(.merged_at != null and .base.ref == "main")) | first // {}
+                  | {number, title, labels: [.labels[]?.name]}' > pr.json
+
+          last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*')"
+          next="$(python3 tools/next_version.py "$last" pr.json)"
+          if [ -z "$next" ]; then
+            echo "release:skip set, no tag created." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # The title is third-party text: read it from the file, never splice
+          # it into the script.
+          python3 -c 'import json,sys; pr=json.load(open("pr.json")); print(sys.argv[1] + ": " + (pr.get("title") or "release"))' \
+            "$next" > message.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$next" -F message.txt "$GITHUB_SHA"
+          git push origin "refs/tags/${next}"
+          echo "Tagged ${next} (previous: ${last})" | tee -a "$GITHUB_STEP_SUMMARY"

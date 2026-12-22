@@ -6,7 +6,7 @@ What you need before installing the Whisper connector for OpenCTI.
 
 | Component | Version |
 | --- | --- |
-| OpenCTI platform | 7.260701.0 or later. Connector v1.0.1 is verified against 7.260715.0 (July 2026). |
+| OpenCTI platform | 7.261215.0 or later (verified against 7.261215.0, December 2026). |
 | Docker | Any current engine. The connector ships as a container image, and Docker is the supported way to run it. |
 
 OpenCTI releases the platform and its `pycti` client library in lockstep
@@ -20,10 +20,9 @@ container logs say why.
 - A Whisper API key. The connector sends it in the `X-API-Key` header on
   every query. If you don't have one, sign up at
   [whisper.security](https://www.whisper.security).
-- Access to the connector image. The image is published to GitHub
-  Container Registry as a private package, so you need a GitHub account
-  authorized by Whisper and a personal access token with the
-  `read:packages` scope. Contact Whisper to get your account added.
+- The connector image. It is public on Docker Hub as
+  `opencti/connector-whisper`, so no registry login is needed. See
+  [Installation](./installation.md).
 
 ## OpenCTI account for the connector
 

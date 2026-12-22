@@ -13,8 +13,3 @@
 # "expected ..." phrasing/punctuation has changed upstream before (hyphen vs
 # em dash) and a longer fixed-string pattern silently stops matching.
 VC202: "container_image": "ghcr.io/whisper-sec/whisper-opencti"
-
-# reason: same as above - the user-facing docker-compose.yml snippet references
-# whisper-sec/whisper-opencti, the image actually published from this repo,
-# not the upstream opencti/connector-whisper name.
-VC401: Image name 'whisper-sec/whisper-opencti'

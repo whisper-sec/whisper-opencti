@@ -13,6 +13,7 @@ page; relative links between files map 1:1 onto site paths.
 | [configuration.md](./configuration.md) | `/docs/integrations/opencti/configuration` | Configuration |
 | [enrichment.md](./enrichment.md) | `/docs/integrations/opencti/enrichment` | Search Commands (core feature page) |
 | [data-mapping.md](./data-mapping.md) | `/docs/integrations/opencti/data-mapping` | CIM Mapping (reference page) |
+| [brand-protection.md](./brand-protection.md) | `/docs/integrations/opencti/brand-protection` | - |
 | [troubleshooting.md](./troubleshooting.md) | `/docs/integrations/opencti/troubleshooting` | (Splunk folds this into other pages) |
 
 ## Notes for the web team
@@ -20,12 +21,12 @@ page; relative links between files map 1:1 onto site paths.
 - These pages replace the "COMING SOON" OpenCTI card on the integrations
   index.
 - Source of truth is this repo (whisper-sec/whisper-opencti): README.md,
-  docs/architecture.md, and the code itself. Facts here were verified
-  against connector v1.0.1 (pycti 7.260715.0) in July 2026.
-- Distribution is currently a private GHCR package (GitHub PAT with
-  `read:packages`). If the connector lands in the OpenCTI connector
-  catalog or the package goes public, installation.md is the only page
-  that changes.
+  docs/architecture.md, and the code itself. Facts here were checked
+  against the connector code in December 2026, after the change to
+  quota-aware lookups and Indicators.
+- The public image is `opencti/connector-whisper` on Docker Hub. Release
+  candidates are also published to a private GHCR package. If that
+  changes, installation.md is the only page that changes.
 - Version strings appear in exactly two places (requirements.md and the
   image-tag examples in installation.md) to keep refreshes cheap when the
   platform pin moves.

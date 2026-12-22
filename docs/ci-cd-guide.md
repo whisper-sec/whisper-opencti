@@ -26,6 +26,7 @@ This guide explains the whisper-opencti CI/CD architecture, how to work with it 
 - [Connector Verified Linter](#connector-verified-linter)
 - [Tests Connectors (Upstream Parity)](#tests-connectors-upstream-parity)
 - [Unused Dependencies Check](#unused-dependencies-check)
+- [Live Smoke Test](#live-smoke-test)
 - [PR Hygiene Checks](#pr-hygiene-checks)
 - [Release Workflow](#release-workflow)
 - [Local Development](#local-development)
@@ -42,9 +43,9 @@ This guide explains the whisper-opencti CI/CD architecture, how to work with it 
 ---
 
 ## Overview
-<!-- source: .github/workflows/*.yml (7 files), verified: read all 7 workflow files in full, date: 2026-07-18 -->
+<!-- source: .github/workflows/*.yml (9 files), verified: read every workflow file in full; date: 2026-12-22 -->
 
-The whisper-opencti repository uses **GitHub Actions** for continuous integration and delivery, across **7 workflows**. Several of them deliberately replicate checks from upstream `OpenCTI-Platform/connectors` (tracked under issue #89) — this repo is the standalone development home of a connector that gets ported upstream to `internal-enrichment/whisper/`, so CI here is built to catch anything that would fail upstream's own CI before that port happens. Do not "modernize" or diverge this toolchain from upstream without a deliberate decision. See [Pipeline Map](#pipeline-map) for the full list of workflows.
+The whisper-opencti repository uses **GitHub Actions** for continuous integration and delivery, across **9 workflows**. Several of them deliberately replicate checks from upstream `OpenCTI-Platform/connectors` (tracked under issue #89) — this repo is the standalone development home of a connector that gets ported upstream to `internal-enrichment/whisper/`, so CI here is built to catch anything that would fail upstream's own CI before that port happens. Do not "modernize" or diverge this toolchain from upstream without a deliberate decision — for example, the Tests Connectors job always tests the pins we ship, and a separate job looks ahead at the newest `pycti` (see [Tests Connectors](#tests-connectors-upstream-parity)). See [Pipeline Map](#pipeline-map) for the full list of workflows.
 
 ### Key Components
 
@@ -58,9 +59,17 @@ The whisper-opencti repository uses **GitHub Actions** for continuous integratio
 - **PR hygiene** (`gh-do-not-merge-label.yml`, `gh-pr-check-conventions.yml`)
   - Blocks merge on a `do not merge` label, unsigned commits, or a non-conventional PR title
 
+- **Live smoke test** (`integration.yml`): Runs weekly (Mondays 06:00 UTC) and on demand
+  - Runs every production query once against the live Whisper graph and checks the response keys
+  - Not a gate on pull requests; see [Live Smoke Test](#live-smoke-test)
+
+- **Auto-tag** (`auto-tag.yml`): Runs on push to `main`
+  - Computes the next version from the merged PR's `release:*` label and pushes the tag
+
 - **Release** (`release.yml`): Runs on git tag `v*`
   - Builds multiplatform Docker images (amd64, arm64)
   - Publishes to GitHub Container Registry (ghcr.io)
+  - Signs the image with cosign and attaches a CycloneDX SBOM
   - Auto-generates GitHub Release with notes
 
 - **Local Development**: Makefile commands for testing, linting, and stacks
@@ -70,29 +79,33 @@ The whisper-opencti repository uses **GitHub Actions** for continuous integratio
 ---
 
 ## Pipeline Map
-<!-- source: .github/workflows/{ci,ci-connector-verified-linter,ci-tests-connectors,ci-unused-deps,gh-do-not-merge-label,gh-pr-check-conventions,release}.yml, verified: read each file in full, date: 2026-07-18 -->
+<!-- source: .github/workflows/{ci,ci-connector-verified-linter,ci-tests-connectors,ci-unused-deps,gh-do-not-merge-label,gh-pr-check-conventions,release}.yml, verified: read each file in full (2026-07-18); re-read ci-tests-connectors.yml in full after its change, date: 2026-10-16 -->
 
 | Workflow | File / location | Trigger | What it does |
 |---|---|---|---|
 | CI | `.github/workflows/ci.yml` | push to `main`/`develop`; PR to `main`/`develop` | 5 jobs: `format` (isort + black check) → `flake8` (`--ignore=E,W`) → `stix_id_linter` (pylint + vendored `no_generated_id_stix` plugin) → `test` (pytest) → `build` (docker buildx, validation only, no push) |
 | Connector Verified Linter | `.github/workflows/ci-connector-verified-linter.yml` | `pull_request` (any); push to `main`/`develop` | Stages the repo into a synthetic `internal-enrichment/whisper/` monorepo layout, runs upstream's `connector-linter` tool (installed via pip from `OpenCTI-Platform/connectors`), fails on any `::error` annotation not covered by `.github/vclint-allowlist.txt` |
-| Tests Connectors | `.github/workflows/ci-tests-connectors.yml` | push to `main`/`develop`; `pull_request`; daily cron `0 6 * * *` (UTC); `workflow_dispatch` | Replicates upstream's `run_test.sh`: isolated `uv` venv, installs `tests/test-requirements.txt`, force-installs `pycti` from `OpenCTI-Platform/opencti@master`, runs `uv pip check` (pycti/connectors-sdk drift gate), then pytest with coverage. The daily cron catches upstream pycti-pin drift even without a push here. |
+| Tests Connectors | `.github/workflows/ci-tests-connectors.yml` | push to `main`/`develop`; `pull_request`; daily cron `0 6 * * *` (UTC); `workflow_dispatch` | Job `test` replicates upstream's `run_test.sh`: isolated `uv` venv, installs `tests/test-requirements.txt` (the pins we ship), `uv pip check`, pytest with coverage. Job `pycti-drift` (cron and manual runs only) runs the same tests against `connectors-sdk@master` and the `pycti` it declares; a lag is a warning, a test failure is red. |
 | Unused Dependencies (warning) | `.github/workflows/ci-unused-deps.yml` | push to `main`/`develop`; PR to `main`/`develop` | Runs `deptry` against `src/` vs `src/requirements.txt`; posts findings to the job summary as warnings. **Never fails the build** (warning-only, matches upstream) |
+| Live smoke test | `.github/workflows/integration.yml` | weekly cron `0 6 * * 1` (UTC); `workflow_dispatch` | One job, `smoke`: runs `python -m tests.integration.smoke` with the secret `WHISPER_INTEGRATION_TEST_KEY` as `WHISPER_API_KEY`. Without the secret it warns and tests nothing. Read-only (`contents: read`). |
 | Do Not Merge label check | `.github/workflows/gh-do-not-merge-label.yml` | PR `opened`/`reopened`/`labeled`/`unlabeled`/`synchronize` | Fails if the PR carries a `do not merge` label |
 | PR conventions checks | `.github/workflows/gh-pr-check-conventions.yml` | PR `opened`/`edited`/`reopened`/`ready_for_review`/`synchronize` | 3 jobs: `check-signed-commits` (blocking), `check-pr-issue` (advisory here, `continue-on-error: true`), `check-pr-title-convention` (blocking, skipped for `renovate[bot]`) |
-| Release | `.github/workflows/release.yml` | push of tag `v*` | Builds linux/amd64 + linux/arm64 image, pushes to `ghcr.io/whisper-sec/whisper-opencti`, creates a GitHub Release with auto-generated notes |
+| Auto-tag | `.github/workflows/integration.yml` | Weekly live smoke test of the production queries |
+| `tests/integration/smoke.py` | The smoke test script run by `integration.yml` |
+| `.github/workflows/auto-tag.yml` | push to `main` | Reads the merged PR's `release:major`/`minor`/`patch`/`skip` label (none means patch), computes the next version with `tools/next_version.py`, pushes an annotated tag. No-op on a commit that already has a version tag |
+| Release | `.github/workflows/release.yml` | push of tag `v*` | Builds linux/amd64 + linux/arm64 image, pushes to `ghcr.io/whisper-sec/whisper-opencti`, signs it, attaches and verifies an SBOM attestation, creates a GitHub Release with auto-generated notes |
 
 ---
 
 ## Branch → Deploy Mapping
 <!-- source: .github/workflows/release.yml, README.md (Production / External Deployment), verified: read release.yml + README, date: 2026-07-18 -->
 
-This repository does not auto-deploy to a running environment on branch push — there is no staging/production server this CI pushes to. The only "deploy" is publishing a versioned connector image, triggered by **tag push**, not by branch push.
+This repository does not auto-deploy to a running environment on branch push — there is no staging/production server this CI pushes to. The only "deploy" is publishing a versioned connector image, triggered by **tag push**. A merge into `main` pushes that tag itself (`auto-tag.yml`), so **merging into `main` publishes a release** unless the PR carries `release:skip`.
 
 | Branch / ref | Environment | URL | Deploy trigger |
 |---|---|---|---|
 | `develop` (integration branch, `git.defaultBranch`) | none — CI checks only | n/a | Push/PR runs the checks in [Pipeline Map](#pipeline-map); nothing is deployed |
-| `main` (protected) | none — CI checks only | n/a | Same as above |
+| `main` | the next `v*` release | n/a | `auto-tag.yml` pushes the version tag, which starts `release.yml` |
 | tag `v*` (e.g. `v1.0.0`) | GitHub Container Registry image | `https://github.com/whisper-sec/whisper-opencti/pkgs/container/whisper-opencti` | `release.yml` on tag push. The image is then consumed manually — `make qa-up` pulls it into the local QA stack, or an operator drops the [`docker-compose.yml`](../docker-compose.yml) snippet into their own OpenCTI deployment per README's "Production / External Deployment" section |
 
 **Open question**: there is no automated promotion from a merged PR / tag to a live "production" instance this team operates — consumers (QA, external OpenCTI operators) pull a tagged image themselves. Confirm this is intentional rather than a gap if a managed environment is ever introduced.
@@ -219,16 +232,9 @@ PYTHONPATH=. pylint ../../../src ../../../tests \
 
 **Tool**: pytest
 
-**Test Count**: 235 cases (`.venv-sdk/bin/python -m pytest --collect-only -q`, checked 2026-07-18 - see `docs/TESTING.md`'s Test Pyramid)
+**Test count**: run `pytest --collect-only -q`. This guide does not record a number. See `docs/TESTING.md`'s Test Pyramid.
 
-**Test Files**:
-- `tests/test_connector.py` - End-to-end connector behavior
-- `tests/test_converter_to_stix.py` - STIX object mapping
-- `tests/test_queries.py` - Cypher query generation
-- `tests/test_result_parser.py` - Result parsing
-- `tests/test_whisper_client.py` - HTTP client + retries
-- `tests/test_settings.py` - Configuration validation
-- `tests/test_main.py` - Startup/entrypoint
+**Test files** (one per source module, in `tests/`): `test_connector.py` (the callback end to end), `test_lookups.py` (quota rules), `test_notes.py`, `test_queries.py`, `test_result_parser.py`, `test_catalog.py`, `test_converter_to_stix.py`, `test_whisper_client.py`, `test_settings.py`, `test_main.py`, `test_next_version.py`, `test_smoke_checks.py`. `tests/integration/smoke.py` is not collected; see [Live Smoke Test](#live-smoke-test).
 
 **If it fails**:
 ```bash
@@ -274,6 +280,27 @@ docker build --no-cache -t whisper-opencti:test .  # Fresh build
 
 ---
 
+## Live Smoke Test
+<!-- source: .github/workflows/integration.yml, tests/integration/smoke.py; verified: read both in full; date: 2026-12-22 -->
+
+**What it does**: runs every production query once against the live Whisper graph and checks that each answer still has the columns the connector reads, and that the key ones hold a value. Unit tests mock the API, so a renamed response key or a removed procedure shows up here first. It is a tripwire, not a regression suite, and does not compare data.
+
+**When it runs**: Mondays 06:00 UTC and on `workflow_dispatch`. It does not run on pull requests, because it spends quota and needs a secret.
+
+**Steps**:
+
+1. Checks that the secret `WHISPER_INTEGRATION_TEST_KEY` is set. If not, prints a warning that nothing was tested and skips the rest, so the job stays green.
+2. Checks out the repo, sets up Python 3.11, installs `libmagic1` and `src/requirements.txt`.
+3. Runs `python -m tests.integration.smoke`, with the secret passed as `WHISPER_API_KEY`.
+
+**Output**: one line per query: `ok`, `FAILED` or `not in plan`. A failure becomes an `::error` annotation naming the query and the response key, and the job exits `1`. A query the key's plan does not include is reported and does not fail the run.
+
+**Secret**: `WHISPER_INTEGRATION_TEST_KEY` is a key of its own, so the run never spends the quota of a key people use. To run it locally, see `docs/TESTING.md`.
+
+**If it fails**: read the annotation. A missing response key means the API changed or a procedure was renamed: fix the query in `src/connector/queries.py` or `catalog.py` and the matching check in `tests/integration/smoke.py`. A transport error means the API was unreachable. Re-run with `workflow_dispatch`.
+
+---
+
 ## Connector Verified Linter
 <!-- source: .github/workflows/ci-connector-verified-linter.yml, .github/vclint-allowlist.txt, verified: read both files in full, date: 2026-07-18 -->
 
@@ -291,29 +318,37 @@ docker build --no-cache -t whisper-opencti:test .  # Fresh build
 | Code | Pattern | Reason |
 |---|---|---|
 | `VC202` | `"container_image": "ghcr.io/whisper-sec/whisper-opencti"` vs expected `"opencti/connector-whisper"` | This repo publishes its own image; the upstream image name only applies once the connector is merged and released upstream |
-| `VC401` | Image name `whisper-sec/whisper-opencti` vs expected `opencti/connector-whisper` | Same reason — the user-facing `docker-compose.yml` snippet references the image actually published from this repo |
 
 **If it fails**: read the job summary / `::error` annotations for the specific `VCxxx` code and fix the underlying issue (usually in `src/`, `__metadata__/connector_manifest.json`, or `docker-compose.yml`). If it's a *new*, intentional deviation from upstream convention (not one of the two already documented above), add an entry to `.github/vclint-allowlist.txt` with a `# reason:` comment rather than letting the job go red without explanation.
 
 ---
 
 ## Tests Connectors (Upstream Parity)
-<!-- source: .github/workflows/ci-tests-connectors.yml, verified: read file in full, date: 2026-07-18 -->
+<!-- source: .github/workflows/ci-tests-connectors.yml, verified: read file in full; parsed the YAML; evaluated the reinstall step's `if:` for each trigger, date: 2026-10-16 -->
 
 **Mirrors**: upstream `OpenCTI-Platform/connectors` `.github/workflows/ci-tests-connectors.yml` ("Tests Connectors") together with the `run_test.sh` pipeline it invokes — inlined here as named steps since this repo has exactly one connector (no changed-connector detection matrix).
 
-**What it does** (job `test`, `RELEASE_REF=master`):
+**What it does** (job `test`, every trigger):
 
 1. `uv venv -p 3.12 .temp_venv` — an isolated virtual environment, separate from the plain-pip `test` job in `ci.yml` (which uses Python 3.11).
-2. `uv pip install -r tests/test-requirements.txt`.
-3. Uninstalls the pinned `pycti` and force-installs the latest from `OpenCTI-Platform/opencti@master` (`client-python` subdirectory) — the upstream-parity point: this job tests against tomorrow's `pycti`, not today's pin.
-4. `uv pip check` — fails if the freshly installed `pycti` no longer satisfies `connectors-sdk`'s exact pin. This is the drift gate.
-5. `python -m pytest tests --cov --cov-append --cov-report=xml --junitxml=test_outputs/tests/junit.xml -q -rA`.
-6. On failure only: a diagnostic step prints the local `src/requirements.txt` pycti pin next to the current `connectors-sdk@master` pin.
+2. `uv pip install -r tests/test-requirements.txt` — installs the `pycti` and `connectors-sdk` pins from `src/requirements.txt`.
+3. `uv pip check` — confirms the shipped pins agree with each other.
+4. `python -m pytest tests --cov --cov-append --cov-report=xml --junitxml=test_outputs/tests/junit.xml -q -rA`.
 
-**Also runs on a daily cron** (`0 6 * * *` UTC) and `workflow_dispatch`, in addition to push/PR — this repo's own addition, not upstream's: it catches `connectors-sdk@master` bumping its `pycti` pin (which would break `uv pip check` here) even on days nobody pushes to this repo. Codecov upload steps present upstream are dropped here (no `CODECOV_TOKEN` in this repo).
+**What it does** (job `pycti-drift`, daily cron and `workflow_dispatch` only):
 
-**If it fails** (`uv pip check` step): read the "Diagnose pycti pin drift" step's output for the current `connectors-sdk@master` pin, bump `pycti` in `src/requirements.txt` to match, then update `.env.example` (`OPENCTI_VERSION`) and `__metadata__/connector_manifest.json` (`support_version`) in lockstep — see [Version Management](#version-management).
+1. Installs our requirements with `connectors-sdk@master` and the `pycti` that commit declares, instead of our two pins.
+2. Writes both versions to the job summary. When our pin is behind, adds a warning annotation with the exact two values to bump to.
+3. Runs the same tests against that newest pair.
+
+**How a lag is reported** (issue #113): OpenCTI releases about weekly, so our pins are nearly always a little behind. The nightly used to fail on that lag alone, which kept it red from 17 October 2026 and would have hidden a real regression. Now a lag is a warning and the job stays green. The job is red only when our tests fail against the newest pair, which means the next bump needs a code change.
+
+**Divergence from upstream**: `run_test.sh` force-installs `pycti` from OpenCTI master before every test run. This repo ships exact pins, so the `test` job tests those. The daily cron and `workflow_dispatch` are this repo's own addition. The concurrency group includes the event name, so a push to `develop` cannot cancel a scheduled run. Codecov upload steps present upstream are dropped here (no `CODECOV_TOKEN` in this repo).
+
+**If it fails**:
+
+- **`test`**: a real failure of the change: a failing test, or `pycti` and the `connectors-sdk` commit in `src/requirements.txt` disagreeing (a half-done lockstep bump, which fails at "Install requirements" because `uv` cannot resolve the two pins together).
+- **`pycti-drift`**: our code does not work with the newest `connectors-sdk`. Do the lockstep bump in a branch (see [Version Management](#version-management)) and fix what breaks. If it fails at the install step instead, `connectors-sdk@master` itself does not resolve: nothing to do here until upstream fixes it.
 
 ---
 
@@ -360,13 +395,9 @@ Also skipped entirely vs. upstream: the "check-organization" job (`FiligranHQ/au
 ### Trigger
 
 ```
-┌─────────────────────────────────────────┐
-│ git tag v1.0.0 && git push origin v1.0.0│
-└─────────────────────────────────────────┘
-                    │
-                    ↓
-     Release workflow starts
-     (build + push + release notes)
+merge a PR into main ──> auto-tag.yml pushes vX.Y.Z ──> release.yml
+                                                        build, push, sign, SBOM,
+git tag -a vX.Y.Z-rcN && git push (prerelease) ───────> GitHub Release
 ```
 
 ### Steps
@@ -386,31 +417,17 @@ Also skipped entirely vs. upstream: the "check-organization" job (`FiligranHQ/au
      - `ghcr.io/whisper-sec/whisper-opencti:v1.0.0` (always)
      - `ghcr.io/whisper-sec/whisper-opencti:latest` (only if non-prerelease)
 
-4. **Create GitHub Release**
+4. **Sign and attest** (every step addresses the image by digest)
+   - `cosign sign` with keyless signing: the job's own OIDC identity, no stored key
+   - Generate a CycloneDX SBOM with syft and attach it as a signed attestation
+   - Verify both, so a release a consumer could not verify fails here
+
+5. **Create GitHub Release**
    - Auto-generate release notes from commits since last tag
+   - Attach `sbom.cdx.json`
    - Mark as prerelease if version contains hyphen (e.g., `v1.0.0-rc1`)
-   - Link to published container image
 
-### Example Release
-
-```bash
-# Release v1.0.0
-git tag -a v1.0.0 -m "Release v1.0.0: isinstance fixes and pycti bump"
-git push origin v1.0.0
-
-# Release workflow runs:
-# - Builds + pushes image to ghcr.io/whisper-sec/whisper-opencti:v1.0.0
-# - Tags with :latest (non-prerelease)
-# - Creates GitHub Release
-
-# Pre-release v1.0.0-rc1
-git tag -a v1.0.0-rc1 -m "Release candidate 1"
-git push origin v1.0.0-rc1
-
-# Release workflow:
-# - Pushes image with :v1.0.0-rc1 only (no :latest)
-# - Marks GitHub Release as prerelease
-```
+See [Release Process](#release-process) for the steps, and the README for the commands a consumer runs to verify an image.
 
 ---
 
@@ -468,7 +485,7 @@ make qa-clean        # Stop + wipe
 ### Running Tests
 
 ```bash
-make test                              # Run all 235 tests
+make test                              # Run all tests
 pytest                                 # Same
 pytest tests/test_connector.py          # Single file
 pytest tests/test_connector.py::test_name  # Single test
@@ -589,7 +606,7 @@ HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
 ---
 
 ## Version Management
-<!-- source: src/requirements.txt, .env.example, __metadata__/connector_manifest.json, README.md (Installation → Requirements), verified: read all four files, date: 2026-07-18 -->
+<!-- source: src/requirements.txt, .env.example, __metadata__/connector_manifest.json, README.md (Installation → Requirements), .github/workflows/ci-tests-connectors.yml, verified: read src/requirements.txt, the workflow, .env.example and the manifest; fetched connectors-sdk/pyproject.toml at master and at the pinned commit (README not re-read), date: 2026-10-16 -->
 
 ### The Critical Rule
 
@@ -597,45 +614,47 @@ HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
 
 Why?
 - connectors-sdk pins `pycti==X` in its pyproject.toml
+- `src/requirements.txt` pins connectors-sdk to a commit (not `@master`) and pycti to the version that commit declares, so what ships changes only when both lines are bumped together
 - Mismatch → pip resolver conflict → Docker build failure
 
 ### How to Check Compatibility
 
 ```bash
-# Check what connectors-sdk requires
+# Check what connectors-sdk master requires (the pycti a bump would move to)
 curl https://raw.githubusercontent.com/OpenCTI-Platform/connectors/master/connectors-sdk/pyproject.toml \
-  | grep '"pycti'
-# Output (checked 2026-07-18): "pycti==7.260715.0"
+  | grep '"pycti=='
 
 # Check local requirement
-grep pycti src/requirements.txt
-# Output: pycti==7.260715.0
-
-# In sync as of 2026-07-18 (bumped after upstream's 7.260715.0 release broke
-# resolution repo-wide for three days). Upstream cuts date-versioned releases
-# roughly weekly and each one moves the sdk's pycti pin, so this drift WILL
-# recur: it is the exact thing `uv pip check` in ci-tests-connectors.yml's
-# daily cron watches for. When it fires, bump src/requirements.txt (and
-# .env.example / the manifest's support_version in lockstep, below).
+grep '^pycti' src/requirements.txt
 ```
+
+### How CI Watches for Drift
+
+`src/requirements.txt` pins `connectors-sdk` to a commit and `pycti` to the exact version that commit declares, so what ships changes only through a lockstep bump. The `Tests Connectors` workflow ([details](#tests-connectors-upstream-parity)) has one job for each question:
+
+| Job | `pycti` under test | A red run means |
+|---|---|---|
+| `test` (every trigger) | the pin in `src/requirements.txt` (what ships) | A defect in this repo: failing tests, or a half-done bump. |
+| `pycti-drift` (daily cron, manual runs) | the one `connectors-sdk@master` declares | Our code breaks on the newest pair. A lag without a break is only a warning. |
 
 ### Updating pycti
 
 If connectors-sdk updates pycti, update these files together:
 
-1. **src/requirements.txt** - Exact pin
+1. **src/requirements.txt** - Exact pin, together with the `connectors-sdk` commit that declares it
    ```
-   pycti==7.260701.0
+   pycti==<pycti version>
+   connectors-sdk @ git+https://github.com/OpenCTI-Platform/connectors.git@<commit that declares that pycti>#subdirectory=connectors-sdk
    ```
 
 2. **.env.example** - Platform version
    ```
-   OPENCTI_VERSION=7.260701.0
+   OPENCTI_VERSION=<pycti version>
    ```
 
 3. **__metadata__/connector_manifest.json** - Support version
    ```json
-   "support_version": ">=7.260701.0"
+   "support_version": ">=<pycti version>"
    ```
 
 All three must be in sync for consistency.
@@ -643,16 +662,17 @@ All three must be in sync for consistency.
 ---
 
 ## Secrets & Env
-<!-- source: .github/workflows/*.yml (grepped for `secrets\.`), .gitignore, verified: grep across all 7 workflow files, date: 2026-07-18 -->
+<!-- source: .github/workflows/*.yml (grepped for `secrets\.`), .gitignore, verified: grep across all workflow files, date: 2026-12-22 -->
 
-CI needs exactly two tokens; everything else the pipelines touch is either public or generated at runtime.
+CI uses three secrets; everything else the pipelines touch is either public or generated at runtime.
 
 | Name | Purpose | Stored in |
 |---|---|---|
-| `GHCR_PUSH_TOKEN` | Authenticates `docker/login-action` push to `ghcr.io` and the `softprops/action-gh-release` GitHub Release creation, both in `release.yml` | GitHub Actions repository secret |
+| `GHCR_PUSH_TOKEN` | Authenticates the push to `ghcr.io` (image, signature, SBOM) and the GitHub Release creation in `release.yml`, and the tag push in `auto-tag.yml` (a tag pushed with `GITHUB_TOKEN` would not start `release.yml`) | GitHub Actions repository secret |
+| `WHISPER_INTEGRATION_TEST_KEY` | A Whisper API key used only by `integration.yml` (passed to the smoke test as `WHISPER_API_KEY`). A key of its own, so the run does not spend the quota of a key people use. | GitHub Actions repository secret |
 | `GITHUB_TOKEN` | Default Actions token; used in `gh-pr-check-conventions.yml` for `gh pr view` (linked-issue check) and to create the PR-title check run | Auto-provided by GitHub Actions per run — not a repo-configured secret |
 
-No workflow reads `WHISPER_API_KEY`, an OpenCTI token, or any other value from `.env` / `config.yml` — those are strictly local/QA-stack concerns (`.env` and `config.yml` are both gitignored and never committed; only the placeholder-valued `.env.example` / `config.yml.sample` are committed). See [Local Development → Setup](#setup) here, and the `docs/DEVELOPMENT.md` Env Vars section, for the local/QA-stack variable list.
+No workflow reads `WHISPER_API_KEY` from the repository, an OpenCTI token, or any other value from `.env` / `config.yml` — those are strictly local/QA-stack concerns (`.env` and `config.yml` are both gitignored and never committed; only the placeholder-valued `.env.example` / `config.yml.sample` are committed). See [Local Development → Setup](#setup) here, and the `docs/DEVELOPMENT.md` Env Vars section, for the local/QA-stack variable list.
 
 ---
 
@@ -774,18 +794,22 @@ Fix the underlying issue, or — if it's an intentional, already-understood devi
 
 ### Tests Connectors: `uv pip check` Fails
 
-**Error**: `uv pip check` reports a dependency conflict after the job force-installs `pycti` from `OpenCTI-Platform/opencti@master`
-
-**Cause**: `connectors-sdk@master` bumped its exact `pycti` pin, and the `src/requirements.txt` pin is now behind it. Can surface on the daily `0 6 * * *` cron run even without a push.
+**Cause**: `pycti` and the `connectors-sdk` commit in `src/requirements.txt` disagree, because a lockstep bump was only half done.
 
 **Fix**:
 ```bash
-# Same comparison the job's failure-only diagnostic step runs:
-grep pycti src/requirements.txt
-curl -fsSL https://raw.githubusercontent.com/OpenCTI-Platform/connectors/master/connectors-sdk/pyproject.toml | grep pycti
-# Bump src/requirements.txt to match, then update .env.example (OPENCTI_VERSION)
-# and __metadata__/connector_manifest.json (support_version) in lockstep.
+grep -E '^(pycti|connectors-sdk)' src/requirements.txt
+# The pycti the pinned commit declares:
+curl -fsSL "https://raw.githubusercontent.com/OpenCTI-Platform/connectors/<commit>/connectors-sdk/pyproject.toml" | grep pycti
 ```
+
+### Tests Connectors: the Nightly Warns About the `pycti` Pin
+
+**Cause**: OpenCTI released a newer `pycti`. The tests pass against it, so the bump is routine.
+
+**Fix**: take the two values from the warning, follow [Updating pycti](#updating-pycti), then confirm with `gh workflow run "Tests Connectors" --ref develop`.
+
+**Who sees a red scheduled run**: GitHub sends the failure notification of a scheduled run to the user who last changed the `cron` line in the workflow file; anyone else finds the run under Actions and on the latest `develop` commit. In a public repository GitHub also turns scheduled workflows off after 60 days without repository activity; if the daily runs stop appearing, re-enable the workflow under Actions → Tests Connectors.
 
 ---
 
@@ -821,29 +845,11 @@ curl -fsSL https://raw.githubusercontent.com/OpenCTI-Platform/connectors/master/
 
 ### Step-by-Step
 
-```bash
-# 1. Ensure all PRs merged to main
-git checkout main
-git pull origin main
-
-# 2. Verify version in pyproject.toml
-grep version pyproject.toml
-# "1.0.0"
-
-# 3. Create annotated tag (message auto-used in release notes)
-git tag -a v1.0.0 -m "Release v1.0.0: isinstance fixes and pycti 7.260701.0"
-
-# 4. Push tag (triggers Release workflow)
-git push origin v1.0.0
-
-# 5. Monitor in GitHub
-# - https://github.com/whisper-sec/whisper-opencti/actions
-# - Release workflow builds + pushes image to ghcr.io
-
-# 6. Verify image published
-# - https://github.com/whisper-sec/whisper-opencti/pkgs/container/whisper-opencti
-# - Pull: docker pull ghcr.io/whisper-sec/whisper-opencti:v1.0.0
-```
+1. Open a PR from `develop` (or a `chore/release-*` branch cut from it) into `main`. Bump `version` in `pyproject.toml` in it.
+2. Put one label on the PR: `release:major`, `release:minor`, `release:patch`, or `release:skip` to merge without releasing. No label means patch.
+3. Merge with a **merge commit**, so `main` and `develop` keep a shared history. This publishes the release: `auto-tag.yml` pushes the tag and `release.yml` runs.
+4. Check the Release run is green, then replace the generated notes with a user-facing changelog: `gh release edit vX.Y.Z --notes-file notes.md`.
+5. Verify the image: `make qa-up` with `WHISPER_CONNECTOR_VERSION=vX.Y.Z`.
 
 ### Prerelease
 
@@ -887,17 +893,20 @@ git push origin v1.0.0-rc1
 ---
 
 ## Key Files
-<!-- source: .github/workflows/, repo root listing, verified: read each workflow file + ls repo root, date: 2026-07-18 -->
+<!-- source: .github/workflows/, repo root listing, verified: read each workflow file + ls repo root (2026-07-18); re-read ci-tests-connectors.yml after its change, date: 2026-10-16 -->
 
 | File | Purpose |
 |------|---------|
 | `.github/workflows/ci.yml` | CI pipeline definition (format, flake8, STIX-ID lint, tests, docker build) |
 | `.github/workflows/ci-connector-verified-linter.yml` | Upstream Verified-Linter parity check (`connector-linter`) |
-| `.github/workflows/ci-tests-connectors.yml` | Upstream Tests-Connectors parity check + daily pycti-drift cron |
+| `.github/workflows/ci-tests-connectors.yml` | Upstream Tests-Connectors parity check of the shipped pins, plus a daily look ahead at the newest `pycti` |
 | `.github/workflows/ci-unused-deps.yml` | `deptry` unused-dependency check (warning-only) |
 | `.github/workflows/gh-do-not-merge-label.yml` | Blocks merge while a "do not merge" label is present |
 | `.github/workflows/gh-pr-check-conventions.yml` | Signed-commit, linked-issue (advisory), PR-title convention checks |
-| `.github/workflows/release.yml` | Release + Docker publish |
+| `.github/workflows/auto-tag.yml` | Pushes the next version tag when a PR merges into `main` |
+| `.github/workflows/release.yml` | Release: image build, publish, signature, SBOM |
+| `.github/dependabot.yml` | Weekly updates of the workflow action pins |
+| `tools/next_version.py` | Next-version logic behind `auto-tag.yml` |
 | `.github/vclint-allowlist.txt` | Documented, intentional connector-linter deviations |
 | `Makefile` | Local development commands |
 | `Dockerfile` | Container definition |

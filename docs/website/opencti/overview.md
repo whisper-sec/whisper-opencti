@@ -18,11 +18,21 @@ mean five tools happens in the Knowledge tab.
 - Related infrastructure as first-class STIX objects: resolved IPs,
   nameservers, mail servers, registrars, registrant organizations, WHOIS
   emails, announcing ASNs, and geolocation.
-- An inspectable evidence chain for threat-listed observables: score,
-  level, threat flags, and the exact feeds with first-seen and last-seen
-  timestamps, attached to the observable as an analyst note.
+- An inspectable evidence chain for threat-listed observables: the
+  verdict, the feeds that name the observable directly, the feeds that
+  only name a host resolving to it, and the threat actors, attached to the
+  observable as an analyst note.
+- STIX Indicators for IPs and domains whose Whisper verdict is evidenced
+  as malicious and at or above a level you set, and Intrusion Sets for the
+  threat actors the graph names.
+- A scheduled import of the lookalike domains Whisper Brand Protection finds
+  for your brands, as a [second connector](./brand-protection.md) from the
+  same image.
 - Network context for IPs: the announcing ASN, the announced prefix, and
   BGP flags such as anycast and MOAS.
+- Quota awareness. The connector reads your key's quota first, skips the
+  least important lookups when it runs low, and says what it skipped in the
+  work item status.
 - Idempotent re-enrichment. STIX IDs are deterministic, so running the
   same enrichment twice updates objects instead of duplicating them.
 - A TLP gate that stops the connector from sending observables marked
@@ -32,8 +42,10 @@ mean five tools happens in the Knowledge tab.
 
 The connector is an OpenCTI internal enrichment connector. It runs as a
 Docker container next to your platform, registers itself over the OpenCTI
-API, and listens for enrichment jobs. For each job it runs a set of scoped
-Cypher queries against the WhisperGraph API, translates the results into a
+API, and listens for enrichment jobs. For each job it reads the key's quota,
+runs a small set of scoped Cypher queries against the WhisperGraph API (a
+domain takes up to 10, an IPv4 address 8, an IPv6 address 7, an AS number 4),
+translates the results into a
 STIX 2.1 bundle, and ships the bundle back to OpenCTI. Every object in the
 bundle is attributed to a `Whisper` author identity, so you can filter
 Whisper-sourced intel in the UI.
@@ -58,7 +70,9 @@ on enriched domains.
 | Observables (SCOs) | The seed plus every related IP, domain, AS, and email address Whisper returned |
 | Locations and identities (SDOs) | Countries, cities, registrant organizations, registrars |
 | Relationships | `resolves-to` for DNS records; `related-to` for everything else, with the original Whisper edge type (for example `NAMESERVER_FOR`, `ANNOUNCED_BY`) preserved in the relationship description |
-| Notes | Catalog assessment (operator identity, threat posture and score), threat intelligence evidence, IP network context, result-cap overflows, and data-quality details, attached to the seed |
+| Indicators | For an IP or domain whose verdict is evidenced as malicious and at or above `WHISPER_INDICATOR_MIN_LEVEL`: a pattern, a score, a `whisper:<level>` label, and a `based-on` relationship to the observable |
+| Intrusion Sets | One per threat actor the graph names, linked to the seed with `related-to` |
+| Notes | Threat intelligence evidence, domain and network profiles, network context, past DNS records, SPF policy, lookalike domains, catalog assessment, results that were capped, and DNS names OpenCTI cannot store, attached to the seed |
 
 See [Data Mapping](./data-mapping.md) for the full field-level reference.
 

@@ -13,19 +13,31 @@
 # Testing
 
 ## Test Pyramid
-<!-- source: pyproject.toml [tool.pytest.ini_options], tests/*.py, docs/qa-handoff.md, docs/scenarios/; verified: read config, ran `pytest -q` and `pytest --collect-only -q` in .venv-sdk; date: 2026-07-18 -->
+<!-- source: pyproject.toml [tool.pytest.ini_options], tests/, tests/integration/smoke.py, .github/workflows/integration.yml, .github/workflows/ci.yml, .github/workflows/ci-tests-connectors.yml; verified: read config and workflows; date: 2026-12-22 -->
 
-whisper-opencti has exactly one automated layer, unit, plus a manual, human-run acceptance layer. There is no automated integration or e2e suite.
+whisper-opencti has an automated unit layer, a weekly live smoke test, and a manual acceptance layer.
 
 | Layer | Framework | Lives in | What belongs here |
 |---|---|---|---|
-| unit | pytest | `tests/test_*.py` (8 files, fixtures in [conftest.py](../tests/conftest.py)) | Pure-function tests (`queries.py`, `result_parser.py`, `converter_to_stix.py`), the HTTP boundary mocked with `responses` (`whisper_client.py`), settings validation, and connector orchestration with `helper`/`client` test doubles. No live network calls anywhere in this layer. |
-| integration | none (deliberate gap) | - | [docs/architecture.md](architecture.md) §7 says this directly: "no integration test against the live Whisper API in CI." |
-| e2e | manual QA pass | [docs/qa-handoff.md](qa-handoff.md) + [docs/scenarios/](scenarios/) | A person runs `make qa-up` (pulls the published GHCR image) against a full OpenCTI stack and works through the TC-01 to TC-20 test-case matrix by hand. Not automated, not a CI gate. |
+| unit | pytest | `tests/test_*.py`, fixtures in [conftest.py](../tests/conftest.py) | One file per source module: `queries.py`, `result_parser.py`, `notes.py`, `lookups.py`, `catalog.py`, `converter_to_stix.py`, `whisper_client.py` and `brand_feed.py` (HTTP mocked with `responses`), `settings.py`, plus `test_connector.py` for the callback end to end with `helper` and `client` as test doubles, and `test_main.py`. No live network calls. |
+| live smoke | plain script | [tests/integration/smoke.py](../tests/integration/smoke.py), run by [integration.yml](../.github/workflows/integration.yml) | Runs every production query once against the live graph and checks that each response still has the columns the connector reads, and that the key ones hold a value. A tripwire for a renamed key or a removed procedure. Not a regression suite. pytest does not collect it. |
+| e2e | manual QA pass | [docs/qa-handoff.md](qa-handoff.md) + [docs/scenarios/](scenarios/) | A person runs `make qa-up` (pulls the published image) against a full OpenCTI stack and works through the TC-01 to TC-30 matrix by hand. Not a CI gate. |
 
-Running the suite locally (`.venv-sdk/bin/python -m pytest -q`, checked 2026-10-13) collects and passes **235 tests**. [architecture.md](architecture.md) §7 and [ci-cd-guide.md](ci-cd-guide.md) "Job 4: Tests" previously said 197 (a stale count against a live collection run) and were reconciled to 200 on 2026-07-18 and to 235 on 2026-10-13 (the catalog-procedures port added tests/test_catalog.py).
+`tests/test_smoke_checks.py` is the unit test of the smoke test itself: it checks that a renamed response key is reported by query name and key.
 
-CI runs the suite twice, for different reasons. `.github/workflows/ci.yml`'s `test` job runs plain `pytest` on Python 3.11 as one of five gating jobs. `.github/workflows/ci-tests-connectors.yml` additionally reinstalls `pycti` from `OpenCTI-Platform/opencti@master` before running on Python 3.12, plus a daily cron, specifically to catch `connectors-sdk`-side pin drift before it reaches a push - see that workflow's header comment for the reasoning.
+Count tests with `pytest --collect-only -q`. This document does not record a number, because it goes stale with every change.
+
+CI runs the suite twice on the pins in `src/requirements.txt`. `ci.yml`'s `test` job runs plain `pytest` on Python 3.11 as one of five gating jobs. `ci-tests-connectors.yml` additionally runs it on Python 3.12 in an isolated `uv` environment, as OpenCTI's own CI does. Its daily `pycti-drift` job runs it once more against the newest `connectors-sdk` and `pycti`: a lag is a warning, a failing test is red.
+
+### Live smoke test
+
+The workflow runs weekly (Mondays 06:00 UTC) and on demand. It needs the repository secret `WHISPER_INTEGRATION_TEST_KEY`, a key of its own so the run never spends the quota of a key people use. Without the secret the job prints a warning and tests nothing. It installs the runtime requirements and runs `python -m tests.integration.smoke`. To run it locally:
+
+```bash
+WHISPER_API_KEY=<your key> python -m tests.integration.smoke
+```
+
+Each query prints `ok`, `FAILED` or `not in plan` (a plan without that data still answers correctly). A failure names the query and the response key that changed and exits `1`. It uses a handful of well-known seeds (a public DNS domain, its IPv4 and IPv6 addresses, and a large AS), so it spends about one request per query. It does not compare data.
 
 ## Commands
 <!-- source: Makefile (`test:` target), pyproject.toml [tool.pytest.ini_options], tests/test-requirements.txt; verified: read files, ran commands locally; date: 2026-07-18 -->
@@ -55,46 +67,44 @@ pytest -vv
 pytest --tb=short
 ```
 
-`pyproject.toml`'s `[tool.pytest.ini_options]` fixes `testpaths = ["tests"]`, `pythonpath = ["."]`, and `addopts = "-ra"` (short summary of everything except passes), so bare `pytest` run from the repo root is equivalent to `pytest tests`. There is no integration or e2e test command; see the Test Pyramid above for what covers that gap instead.
+`pyproject.toml`'s `[tool.pytest.ini_options]` fixes `testpaths = ["tests"]`, `pythonpath = ["."]`, and `addopts = "-ra"` (short summary of everything except passes), so bare `pytest` run from the repo root is equivalent to `pytest tests`. The live smoke test has its own command (see the Test Pyramid above). The e2e pass is manual.
 
 ## Conventions & Naming
 <!-- source: tests/test_queries.py and other tests/*.py; verified: read implementation; date: 2026-07-18 -->
 
-- File naming: `tests/test_*.py`. Tests sit in a single flat `tests/` directory at the repo root rather than mirroring `src/connector/`'s package layout - one file per source module (`test_queries.py` for `queries.py`, `test_whisper_client.py` for `whisper_client.py`, and so on), plus `test_connector.py` for end-to-end orchestration and `test_main.py` for the entry point.
-- Test names read as a sentence describing behavior and expected outcome, not `test_1` or `test_happy_path`: `test_execute_cypher_401_raises_auth_error`, `test_get_query_json_escapes_value_for_safety`. No test classes anywhere - plain module-level functions throughout.
+- File naming: `tests/test_*.py`. Tests sit in a flat `tests/` directory rather than mirroring `src/connector/`'s package layout - one file per source module (`test_queries.py` for `queries.py`, `test_notes.py` for `notes.py`, and so on), plus `test_connector.py` for the callback and `test_main.py` for the entry point. The live smoke script is in `tests/integration/`.
+- Test names read as a sentence describing behavior and expected outcome, not `test_1` or `test_happy_path`: a name that says what holds, for example `test_missing_node_level_never_prints_as_unknown`. No test classes anywhere - plain module-level functions throughout.
 - Style is arrange-act-assert, usually with a short comment explaining why an assertion matters rather than restating the code. Exemplar, from [tests/test_queries.py](../tests/test_queries.py):
 
   ```python
-  def test_get_query_substitutes_value_and_limit_into_literals():
-      q = get_query_for_entity_type("IPv4-Addr", value="8.8.8.8", limit=42)
-      assert q is not None
-      assert '"8.8.8.8"' in q
-      assert "LIMIT 42" in q
-      # No placeholders should remain - Whisper doesn't accept params.
-      assert "$value" not in q
-      assert "$limit" not in q
+  def test_missing_node_level_never_prints_as_unknown():
+      row = {"verdictLevel": None, "feeds": [_feed("Feed A")]}
+      content = notes.threat_evidence(row)
+      assert "Feed A" in content
+      assert "UNKNOWN" not in content
   ```
 
 ## Fixtures & Helpers
-<!-- source: tests/conftest.py; verified: read implementation; date: 2026-07-18 -->
+<!-- source: tests/conftest.py; verified: read implementation; date: 2026-12-22 -->
 
 All shared fixtures live in [conftest.py](../tests/conftest.py):
 
 - `helper` - a `MagicMock` standing in for `OpenCTIConnectorHelper`, with `stix2_create_bundle` wired to actually serialize the objects it's given, so a test can `json.loads` the call args and inspect the real bundle shape.
-- `client` - a `MagicMock(spec=WhisperClient)`, the injection seam `WhisperConnector(client=...)` accepts.
+- `graph` - a `FakeGraph` that answers each graph lookup separately, so a test can give one lookup an answer or an error and leave the others alone.
+- `client` - the `WhisperClient` mock behind `graph`, the injection seam `WhisperConnector(client=...)` accepts.
 - `make_config` - a factory returning real `ConnectorSettings` instances, built through a `StubConnectorSettings` subclass that overrides SDK config loading. Tests get real Pydantic validation without touching env vars or `config.yml`. Call `make_config(max_tlp="TLP:AMBER")` etc. to override the `whisper:` block.
 - `config` - convenience alias for `make_config()` with no overrides.
 - `connector` - a fully wired `WhisperConnector(helper, config, client)` for end-to-end callback tests.
 - `_v7_payload(...)` - a module-level helper (not a fixture) that builds the v7 `_process_message` callback dict, so every test constructs the same shape instead of hand-rolling it.
 
-One thing this suite deliberately never mocks: STIX object construction itself. `test_converter_to_stix.py` asserts against real `stix2` objects and real `pycti.*.generate_id` output rather than a mocked mapper - that's what actually catches ID-generation regressions, the property the whole enrichment loop depends on for idempotency (see [docs/architecture.md](architecture.md) §3.7). Only the Whisper HTTP boundary (`responses` library) and the OpenCTI side (`helper` mock) are test doubles.
+One thing this suite deliberately never mocks: STIX object construction itself. `test_converter_to_stix.py` asserts against real `stix2` objects and real `pycti.*.generate_id` output rather than a mocked mapper - that's what actually catches ID-generation regressions, the property the whole enrichment loop depends on for idempotency (see [docs/architecture.md](architecture.md), Layer & Boundary Rules). Only the Whisper HTTP boundary (`responses` library) and the OpenCTI side (`helper` mock) are test doubles.
 
 ## Coverage Targets
-<!-- source: .github/workflows/ci-tests-connectors.yml, tests/test-requirements.txt; verified: read workflow file; date: 2026-07-18 -->
+<!-- source: .github/workflows/ci-tests-connectors.yml, tests/test-requirements.txt; verified: read workflow file and tests/test-requirements.txt; date: 2026-10-16 -->
 
 No numeric coverage threshold is configured anywhere in this repo. `ci-tests-connectors.yml`'s CI job does generate a coverage report (`pytest --cov --cov-append --cov-report=xml`), but nothing consumes it: there's no `--cov-fail-under` and no Codecov upload (dropped deliberately, per that workflow's header comment - there's no `CODECOV_TOKEN` in this repo).
 
-No coverage tooling enforces a percentage gate, so coverage is judged qualitatively: every behavior in [docs/SPECIFICATIONS.md](SPECIFICATIONS.md) should trace to at least one test, and vice versa (that doc's own header states this as its audit contract). The module-by-module test table and the "Known scope boundaries" list in [docs/architecture.md](architecture.md) §7-8 are the other qualitative references.
+No coverage tooling enforces a percentage gate, so coverage is judged qualitatively: every behavior in [docs/SPECIFICATIONS.md](SPECIFICATIONS.md) should trace to at least one test, and vice versa (that doc's own header states this as its audit contract). The module map in [docs/architecture.md](architecture.md) and the known limitations in [docs/qa-handoff.md](qa-handoff.md) are the other qualitative references.
 
 ## Flakiness Policy
 <!-- source: tests/test-requirements.txt, .github/workflows/ci.yml, .github/workflows/ci-tests-connectors.yml; verified: read files - no rerun/retry plugin or quarantine mechanism present; date: 2026-07-18 -->

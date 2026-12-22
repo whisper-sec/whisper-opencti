@@ -2,11 +2,12 @@
 # one dependency no CVE scanner can audit, and an unannounced pycti bump there broke
 # `pip install` outright. pycti must match the exact pin that commit declares (the SDK
 # pins pycti==), so bump these two lines together and deliberately.
-pycti==7.261008.0
-connectors-sdk @ git+https://github.com/OpenCTI-Platform/connectors.git@cf4042be38deaa09008c855b4bcd37cc7bb4cf70#subdirectory=connectors-sdk
+pycti==7.261215.0
+connectors-sdk @ git+https://github.com/OpenCTI-Platform/connectors.git@c79de2838b048bb9e629ee79b5cedc98d3665c7b#subdirectory=connectors-sdk
 pydantic>=2.8.2,<3.0.0
 pydantic-settings>=2.5,<3.0
 PyYAML==6.0.2
+idna==3.22
 requests==2.33.1
 stix2==3.0.1
 validators==0.35.0

@@ -1,0 +1,48 @@
+# Weekly smoke test of the connector's queries against the live Whisper graph
+# (issue #35). Unit tests mock the API, so this is where a renamed response key
+# or a removed procedure shows up first.
+#
+# Needs the secret WHISPER_INTEGRATION_TEST_KEY: a key of its own, so the run
+# never spends the quota of a key people use.
+
+name: Live graph smoke test
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Live graph smoke test
+    runs-on: ubuntu-latest
+    env:
+      WHISPER_API_KEY: ${{ secrets.WHISPER_INTEGRATION_TEST_KEY }}
+    steps:
+      - name: Check for the test key
+        id: key
+        run: |
+          if [ -n "$WHISPER_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::WHISPER_INTEGRATION_TEST_KEY is not set, so nothing was tested."
+          fi
+      - uses: actions/checkout@v7
+        if: steps.key.outputs.present == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        if: steps.key.outputs.present == 'true'
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        if: steps.key.outputs.present == 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y libmagic1
+          pip install -r src/requirements.txt
+      - name: Run every production query once
+        if: steps.key.outputs.present == 'true'
+        run: python -m tests.integration.smoke

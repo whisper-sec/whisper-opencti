@@ -6,7 +6,7 @@ procedures:
 
 - ``whisper.assess``   - threat posture (label / band / coverage / evidence)
 - ``whisper.identify`` - vendor and operator identity (canonical name, category, roles)
-- ``whisper.explain``  - threat scoring (score / level / explanation / sources)
+- ``whisper.explain``  - threat scoring (verdict score / level / explanation)
 
 These are the same procedures the catalog's ``indicator-enrichment`` and
 ``infrastructure-mapping`` recipes are built on, so the connector's enrichment
@@ -28,10 +28,10 @@ from dataclasses import dataclass
 DOCS_BASE = "https://www.whisper.security"
 
 # OpenCTI observable types this connector enriches, grouped by which canonical
-# procedures apply. ``whisper.identify`` resolves a host/IP to its operator, so
-# it is meaningful for IP and Domain seeds but returns nothing for a bare ASN;
-# ``whisper.assess`` and ``whisper.explain`` apply to every indicator type.
-_IP_DOMAIN: frozenset[str] = frozenset({"IPv4-Addr", "IPv6-Addr", "Domain-Name"})
+# procedures apply. ``whisper.identify`` resolves a host or IPv4 address to its
+# operator; it returns nothing for an IPv6 address or an ASN, so those seeds
+# skip it. ``whisper.assess`` and ``whisper.explain`` apply to every type.
+_IPV4_DOMAIN: frozenset[str] = frozenset({"IPv4-Addr", "Domain-Name"})
 _IP_DOMAIN_ASN: frozenset[str] = frozenset(
     {"IPv4-Addr", "IPv6-Addr", "Domain-Name", "Autonomous-System"}
 )
@@ -78,10 +78,10 @@ ASSESS = CanonicalProcedure(
     label="Threat posture (whisper.assess)",
     cypher=(
         "CALL whisper.assess([$v]) "
-        "YIELD host, label, band, sub_labels, coverage, evidence "
-        "RETURN host, label, band, sub_labels, coverage, evidence"
+        "YIELD host, label, band, coverage, evidence "
+        "RETURN host, label, band, coverage, evidence"
     ),
-    columns=("host", "label", "band", "sub_labels", "coverage", "evidence"),
+    columns=("host", "label", "band", "coverage", "evidence"),
     docs_url=f"{DOCS_BASE}/docs/whisper-graph/procedures",
     entity_types=_IP_DOMAIN_ASN,
 )
@@ -92,20 +92,12 @@ IDENTIFY = CanonicalProcedure(
     label="Vendor / operator identity (whisper.identify)",
     cypher=(
         "CALL whisper.identify([$v]) "
-        "YIELD host, vendor_id, canonical_name, category, roles, host_class, band "
-        "RETURN host, vendor_id, canonical_name, category, roles, host_class, band"
+        "YIELD host, canonical_name, category, roles, confidence "
+        "RETURN host, canonical_name, category, roles, confidence"
     ),
-    columns=(
-        "host",
-        "vendor_id",
-        "canonical_name",
-        "category",
-        "roles",
-        "host_class",
-        "band",
-    ),
+    columns=("host", "canonical_name", "category", "roles", "confidence"),
     docs_url=f"{DOCS_BASE}/docs/whisper-graph/procedures/identify",
-    entity_types=_IP_DOMAIN,
+    entity_types=_IPV4_DOMAIN,
 )
 
 EXPLAIN = CanonicalProcedure(
@@ -114,10 +106,10 @@ EXPLAIN = CanonicalProcedure(
     label="Threat scoring (whisper.explain)",
     cypher=(
         "CALL whisper.explain($v) "
-        "YIELD indicator, score, level, explanation, sources "
-        "RETURN indicator, score, level, explanation, sources"
+        "YIELD indicator, verdictScore, level, coverage, explanation "
+        "RETURN indicator, verdictScore, level, coverage, explanation"
     ),
-    columns=("indicator", "score", "level", "explanation", "sources"),
+    columns=("indicator", "verdictScore", "level", "coverage", "explanation"),
     docs_url=f"{DOCS_BASE}/docs/whisper-graph/procedures/explain",
     entity_types=_IP_DOMAIN_ASN,
 )
@@ -139,7 +131,7 @@ INDICATOR_ENRICHMENT = CatalogRecipe(
 INFRASTRUCTURE_MAPPING = CatalogRecipe(
     slug="infrastructure-mapping",
     title="Digital Infrastructure Mapping",
-    docs_url=f"{DOCS_BASE}/docs/recipes/compliance",
+    docs_url=f"{DOCS_BASE}/docs/recipes/third-party-posture",
     anchored_on=("whisper.identify",),
 )
 

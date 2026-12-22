@@ -29,16 +29,41 @@ context note, and phone contacts in the WHOIS phones note.
 | Whisper edge | STIX relationship |
 | --- | --- |
 | `RESOLVES_TO` | `resolves-to`, always oriented domain to IP |
-| Everything else | `related-to`, with the Whisper edge type preserved in the relationship description |
+| Everything else | `related-to`, with the kind in the relationship description |
 
-STIX has no native vocabulary for most infrastructure relationships, so
-rather than inventing custom relationship types (which many OpenCTI
-workflows can't filter on), the connector keeps the semantics in the
-description field. Filtering relationships on `NAMESERVER_FOR` or
-`ANNOUNCED_BY` gives you back the precision.
+STIX has no native vocabulary for most infrastructure relationships. Custom
+relationship types do not work: OpenCTI 7.261215.0 rejected a custom
+`nameserver-for`, the same with an extension definition, and an
+`x-whisper-` type. So the connector keeps the semantics in the description
+field. Filtering on a description gives you back the precision.
 
-Web-link edges record their direction: `links-to-outbound` for pages the
-seed links to, `links-to-inbound` for pages linking to the seed.
+| Description | Meaning |
+| --- | --- |
+| `a-record`, `aaaa-record` | The domain resolves to the address (relationship `resolves-to`) |
+| `cname` | The domain's CNAME target |
+| `name-server`, `mx-server` | A nameserver or mail host of the domain |
+| `registrar`, `previous-registrar`, `registered-by`, `whois-email` | Registration data |
+| `nameserver-for-domain`, `mail-server-for-domain` | A domain the seed serves as nameserver or mail host |
+| `subdomain`, `cname-pointing-to-seed` | Domains below or aliased to the seed |
+| `links-to-outbound`, `links-to-inbound` | Web links from the seed, or to it |
+| `ANNOUNCED_BY`, `HAS_PTR`, `HAS_COUNTRY`, and other graph edge names | IP and AS relationships, named as the graph names them |
+
+When two entities are related in more than one way, the first description
+wins.
+
+## Indicators, Intrusion Sets and threat objects
+
+An IP or domain with a verdict that has the coverage `malicious-evidenced`
+and a level at or above `WHISPER_INDICATOR_MIN_LEVEL` gets an Indicator with
+a STIX pattern, a `whisper:<level>` label, `x_opencti_score` 30, 50, 75 or 90
+for `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, and a `based-on` relationship to the
+observable. OpenCTI sets the confidence itself. Verdicts with the coverage
+`known-clean` or `ambiguous` never create one.
+
+A threat actor the graph names becomes an Intrusion Set, with a `related-to`
+relationship from the seed. Its ID matches the one the MITRE ATT&CK connector
+makes for the same name. ATT&CK techniques are not objects; they appear in
+the threat intelligence note.
 
 ## Attribution
 
@@ -46,15 +71,21 @@ Every bundle is led by a `Whisper` organization identity. SDOs, notes,
 and relationships reference it through `created_by_ref`; observables,
 which the STIX spec doesn't allow authorship on, carry it in OpenCTI's
 `x_opencti_created_by_ref` property. Either way, filtering by the
-Whisper author in the UI isolates everything the connector created.
+Whisper author in the UI isolates everything the connector created. Intrusion
+Sets carry no author, so the link joins the actor another connector made.
 
 ## Deterministic IDs
 
 STIX object IDs are derived from content: an observable's ID from its
-value, a relationship's from its type and endpoints, a note's from its
-text. The same enrichment result always produces the same IDs, which is
-what makes re-enrichment safe. OpenCTI recognizes the IDs and updates in
-place.
+value, a relationship's from its type and endpoints, an Indicator's from its
+pattern, and a note's from its title and the seed. That makes re-enrichment
+safe: OpenCTI recognizes the IDs and updates in place, also when the text of a
+note has changed.
+
+Names that differ only in case, such as a registrar spelled two ways, become
+one object, and the first relationship wins. A domain with non-ASCII
+characters is looked up in its encoded form (`münchen.de` is looked up as
+`xn--mnchen-3ya.de`), and the observable keeps its own spelling.
 
 ## Hostname validation
 
@@ -72,53 +103,69 @@ them as the correct IP observable type.
 ## Result caps
 
 Enrichment queries are capped so a well-connected seed produces a
-readable result, not ten thousand relationships:
+readable result, not ten thousand relationships. Each cap applies per edge
+type, so one large edge type cannot crowd out the others:
 
-| Query | Cap |
+| What | Cap |
 | --- | --- |
-| One-hop neighbourhood (IP and AS seeds) | 50 |
-| Domain record categories (A, AAAA, NS, MX, registrar, and so on) | 50 per category |
-| Domain pivots (NS-for, MX-for, subdomains, CNAMEs in) | 25 per pivot, with overflow notes |
-| Web links | 25 per direction, with overflow notes |
-| Threat feed listings | 100 |
-| Lookalike candidates checked | 200 |
+| Facts about the seed (records, neighbours, reverse DNS) | 50 per edge type |
+| Domain pivots (NS-for, MX-for, subdomains, CNAMEs in) | 25 per pivot, with a count lookup when the category is full |
+| Web links | 25 per direction |
+| Announcing networks of an IP | 10 |
+| Lookalike domains listed | 50 |
+| Past DNS records listed | 50 |
 
-When a capped query truncates, the overflow note states the real count.
+Everything that hit a cap is named in one note, `Whisper results not shown`:
+pivots and web links, with the real count where Whisper gave one; address and
+AS lookups that came back with 50 (`Whisper found at least 50 hostnames that
+resolve to it; showing 50.`); a domain's own A and AAAA records at 50; and DNS
+history that filled its 200 records. Other facts at 50, such as registrars or
+WHOIS contacts, are not named.
 For the full picture beyond a cap, query WhisperGraph directly with the
 same API key; the [Cypher API docs](/docs) cover how.
 
 ## Threat data semantics
 
-Threat-listed observables get a note with the complete evidence chain:
+Threat-listed observables get a note with the evidence chain:
 
-- **Score and level.** The level is one of `NONE`, `LOW`, `MEDIUM`,
-  `HIGH`, `CRITICAL`.
-- **Flags.** Which threat characteristics are attested: malware, C2,
-  phishing, spam, bruteforce, scanner, blacklist, anonymizer, Tor,
-  proxy, VPN, and whitelist among them.
-- **Feeds.** Each listing source, with first-seen and last-seen
-  timestamps.
+- **Verdict.** The level and score, and what its coverage means:
+  `known-clean` (a source assessed it and found it clean), `unassessed` (no
+  source has assessed it, which is not the same as clean),
+  `malicious-evidenced`, `ambiguous` or `listing-stopped`. When it applies, a
+  remark that it is strong enough to block on, or that listings concern single
+  URLs.
+- **Categories.** Which threat characteristics are attested: malware, C2,
+  phishing, scam, spam, bruteforce, scanner, anonymizer, Tor, proxy, VPN,
+  and others.
+- **Feeds**, in four blocks: threat feeds that name the observable, threat
+  feeds that name a host resolving to it, threat feeds the graph did not
+  classify ("Whisper did not say which"), and lists that are not about
+  threats. A public resolver collects many of the second kind, which is why
+  they are kept apart.
+- **Unread parts.** If the server could not read the feeds, actors or
+  techniques, the note says so, so an empty block is not read as "none".
+- **Actors and techniques.**
 
 Two reading rules. First, a missing threat note means Whisper has no
 listing for that observable at that granularity, not that the observable
 is safe; check the network context note for the prefix-level verdict on
-IPs. Second, the connector doesn't generate STIX indicators or set
-platform scores from these verdicts; the evidence stays in the note for
-an analyst to judge.
+IPs. Second, the verdict is supporting evidence, not proof. The note says
+so, and an Indicator is only created when the coverage is
+`malicious-evidenced` and the level meets your setting.
 
 ## Current limitations
 
 - Enrichment seeds are limited to IPs, domains, and AS numbers. URLs,
   file hashes, and email addresses can't be enriched, though emails
   appear in results.
-- Threat verdicts arrive as notes, not as STIX `indicator` objects with
-  patterns. If your workflow needs indicators, create them from the note
-  evidence.
-- The main query is one hop. Deeper traversals (the seed's registrant's
-  other domains, for instance) are a Cypher API query away rather than
-  part of the enrichment.
+- ATT&CK techniques are in the threat note only. They are not STIX objects.
+- Each seed type has a fixed set of lookups within two hops. Deeper traversals
+  (the seed's registrant's other domains, for instance) are a Cypher API
+  query away rather than part of the enrichment.
 - Relationship semantics live in the description field, not in custom
   relationship types.
+- A lookup the key's plan does not include (for example WHOIS contacts) is
+  skipped and named in the status line.
 
 ## Next steps
 

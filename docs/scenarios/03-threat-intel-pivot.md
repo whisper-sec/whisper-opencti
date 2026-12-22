@@ -1,140 +1,116 @@
-# Scenario 3 - Threat-relevant hostname pivot
+# Scenario 3 - Threat-listed domain
 
-**Seed**: a `Domain-Name` observable with value `malware-traffic-analysis.net`
-(a public malware-analysis blog - appears in two threat-intel feeds).
+**Seed**: a `Domain-Name` observable whose Whisper verdict is above `NONE`.
+Use any domain that is on threat feeds when you run it.
 
-**Goal**: pivot from a domain that's flagged in threat feeds to related
-infrastructure / referenced domains, AND surface Whisper's threat assessment
-of the seed itself (score / level / flags / which feeds list it) so the
-analyst sees both the graph context and the threat verdict in one place.
+**Goal**: read Whisper's verdict and the evidence behind it, and see which
+objects it creates: a Note, an Indicator, and Intrusion Sets for named actors.
 
 ## What happens in OpenCTI
 
-1. Create observable `Domain-Name`, value `malware-traffic-analysis.net`.
+1. Create the `Domain-Name` observable.
 2. **Enrichment → Whisper**.
-3. Connector returns:
-   - hostnames the seed links to (per Whisper's web-link graph) as
-     `domain-name` SCOs + `related-to` relationships (the `LINKS_TO`
-     supplementary pass - outbound and inbound, capped at 25 per direction);
-   - a STIX `Note` summarising Whisper's threat assessment of the seed;
-   - a STIX `Note` reporting any `LINKS_TO` overflow (e.g. "Whisper found
-     320 inbound LINKS_TO neighbours; showing first 25").
+3. The connector runs the lookups from [scenario 1](./01-domain-dns-pivot.md).
+   The threat context lookup carries the verdict, the feeds and the actors.
 
 ## What the connector does
 
-### Cypher queries
+### The threat context lookup
 
-For a Domain-Name seed the connector now issues several Cypher templates
-back-to-back. The first three are the load-bearing ones for this scenario:
+```cypher
+CALL whisper.context("<domain>") YIELD feeds, actors, techniques, truncated
+OPTIONAL MATCH (n:HOSTNAME {name: "<domain>"})
+RETURN feeds, actors, techniques, truncated, n.name AS name,
+       n.verdictLevel AS verdictLevel, n.verdictScore AS verdictScore,
+       n.verdictCoverage AS verdictCoverage, n.threatFirstSeen AS threatFirstSeen,
+       ... threat flags and domain profile columns
+```
 
-1. **Main** - every neighbour except `LINKS_TO` (excluded to keep the main
-   bundle clean since `LINKS_TO` fan-out can be huge):
-   ```cypher
-   MATCH (n:HOSTNAME {name: $value})-[r]-(m) WHERE type(r) <> "LINKS_TO"
-   RETURN n, r, m LIMIT 50
-   ```
-2. **LINKS_TO directed (×2)** - outbound + inbound, with per-direction caps:
-   ```cypher
-   MATCH (n:HOSTNAME {name: $value})-[r:LINKS_TO]->(m:HOSTNAME) RETURN n, r, m LIMIT 25
-   MATCH (n:HOSTNAME {name: $value})<-[r:LINKS_TO]-(m:HOSTNAME) RETURN n, r, m LIMIT 25
-   ```
-3. **Threat-context** - seed-level threat fields + FEED_SOURCE listings:
-   ```cypher
-   MATCH (n:HOSTNAME {name: $value})
-   OPTIONAL MATCH (n)-[r:LISTED_IN]->(f:FEED_SOURCE)
-   RETURN n.threatScore, n.threatLevel, <13 flag fields>,
-          n.threatFirstSeen, n.threatLastSeen,
-          f.name AS feedName, r.firstSeen AS feedFirstSeen, ... LIMIT 100
-   ```
+It is one request. The same lookup serves IPs.
 
-Plus two count queries for the LINKS_TO overflow check. All values inlined
-as Cypher literals - Whisper's API rejects request-body params.
+### The `Whisper threat intelligence` Note
 
-### Real Whisper threat-context response
+The Note shows, in this order, only the parts the graph returned:
+
+1. The verdict: level and score, what its coverage means (`known-clean`,
+   `unassessed`, `malicious-evidenced`, `ambiguous` or `listing-stopped`), and
+   when it applies a remark that the verdict is strong enough to block on, or
+   that the listings concern single URLs rather than the host. A level of
+   `UNKNOWN` prints no verdict line.
+2. First and last listing time.
+3. Threat categories (malware, phishing, and so on).
+4. `Threat feeds naming it`: direct evidence.
+5. `Threat feeds naming a host that resolves to it`: DNS-derived listings,
+   which are weaker evidence.
+6. `Threat feeds that name it or a host that resolves to it (Whisper did not
+   say which)`: threat feeds the graph did not classify.
+7. `Other lists, not about threats`.
+8. Threat actors, and up to 10 ATT&CK techniques tagged on the seed or its
+   actors.
+9. A line naming categories Whisper holds more of than it returned, and a line
+   naming parts of the threat context the server could not read (feeds,
+   actors, techniques), so an empty block is not read as "none".
+10. A caveat: the verdict is supporting evidence, not proof.
+
+Feeds are listed 25 at most per block. Every value from the graph is folded
+onto one line and capped.
+
+### The Indicator
+
+When the verdict has the coverage `malicious-evidenced` and its level is at
+least `WHISPER_INDICATOR_MIN_LEVEL` (default `MEDIUM`), the bundle also holds:
 
 ```json
 {
-  "columns": ["threatScore","threatLevel","isMalware","isThreat","threatFirstSeen","threatLastSeen","feedName"],
-  "rows": [
-    {"threatScore": 3.169, "threatLevel": "MEDIUM", "isMalware": false, "isThreat": false,
-     "threatFirstSeen": 1779849886074, "threatLastSeen": 1779849886718,
-     "feedName": "Tranco Top 1M"},
-    {"threatScore": 3.169, "threatLevel": "MEDIUM", "isMalware": false, "isThreat": false,
-     "threatFirstSeen": 1779849886074, "threatLastSeen": 1779849886718,
-     "feedName": "Cloudflare Radar Top 1M"}
-  ]
+  "type": "indicator",
+  "name": "<domain>",
+  "pattern": "[domain-name:value = '<domain>']",
+  "pattern_type": "stix",
+  "labels": ["whisper:<level>"],
+  "valid_from": "<last listing time>",
+  "description": "Whisper verdict <level>. ... First listed on <date>.",
+  "x_opencti_score": 50
 }
 ```
 
-### How the connector translates it
+Scores are 30, 50, 75 and 90 for `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`. OpenCTI
+sets the confidence. `valid_from` is the last listing time, or now. OpenCTI
+expires an Indicator a fixed time after `valid_from`, so counting from the
+first listing would let a long-listed value arrive expired. The first listing
+date is in the description.
 
-Each row contributes one FEED_SOURCE listing. The seed-level fields are
-identical across rows so only the first row's score/level/flags are read.
-Boolean flags that are `false` are omitted from the Note - the analyst
-only sees the *positive* signals, not a noisy 13-column table.
+A `based-on` relationship links the Indicator to the domain. Its ID comes from
+the pattern, so a re-enrichment updates it, and an outdated `whisper:<level>`
+label is removed. A later, lower verdict does not revoke the Indicator. It
+expires through OpenCTI's own decay rules. Verdicts with the coverage `known-clean` or `ambiguous` never
+create one, whatever the level. The same rule applies to every IP or domain
+neighbour that carries a verdict. Set `WHISPER_INDICATOR_MIN_LEVEL=OFF` to
+create none.
 
-The connector then synthesises a single `Note` SDO, attaches it to the
-seed Domain-Name SCO via `object_refs`, and includes it in the bundle's
-`extra_objects`. The Note's STIX ID comes from `pycti.Note.generate_id`,
-keyed off `(content, abstract)` with `created` left unset, so
-re-enriching the same seed produces the same Note ID - OpenCTI dedupes
-cleanly.
+### Intrusion Sets
 
-### Resulting STIX bundle (trimmed)
+Each actor name in `actors` becomes an `Intrusion Set` with a `related-to`
+relationship from the seed (description `threat-actor-attribution`). The ID
+matches the one the MITRE ATT&CK connector makes for the same name, so the link
+joins the existing actor. Techniques stay in the Note.
 
-```json
-{
-  "type": "bundle",
-  "objects": [
-    {"type": "identity", "id": "identity--<whisper-author>",
-     "name": "Whisper", "identity_class": "organization"},
-    {"type": "domain-name", "id": "domain-name--<uuid-of-mta>",
-     "value": "malware-traffic-analysis.net"},
-    {"type": "domain-name", "id": "domain-name--<uuid-of-bd>",
-     "value": "binarydefense.com"},
-    {
-      "type": "relationship",
-      "relationship_type": "related-to",
-      "description": "LINKS_TO outbound",
-      "source_ref": "domain-name--<uuid-of-mta>",
-      "target_ref": "domain-name--<uuid-of-bd>"
-    },
-    {
-      "type": "note",
-      "abstract": "Whisper threat intelligence",
-      "content": "Threat assessment: MEDIUM (score 3.169)\nFirst seen: 2026-05-27T02:44:46Z   Last seen: 2026-05-27T02:44:46Z\nFlags: isWhitelist\nListed in 2 source(s):\n  - Tranco Top 1M\n  - Cloudflare Radar Top 1M",
-      "object_refs": ["domain-name--<uuid-of-mta>"]
-    },
-    {
-      "type": "note",
-      "abstract": "LINKS_TO neighbour overflow",
-      "content": "Whisper found 62 outbound LINKS_TO neighbours; showing first 25.\nWhisper found 320 inbound LINKS_TO neighbours; showing first 25.",
-      "object_refs": ["domain-name--<uuid-of-mta>"]
-    }
-  ]
-}
-```
+### Web links
+
+If the seed has web links, two lookups run (outbound and inbound, 25 each). The
+neighbours come back as `domain-name` SCOs with `related-to` descriptions
+`links-to-outbound` (seed to neighbour) and `links-to-inbound` (neighbour to
+seed). If the graph holds more, the `Whisper results not shown` Note states
+the real total.
 
 ## What you should see in OpenCTI
 
-On the `malware-traffic-analysis.net` observable:
+- **Observations → Indicators**: the Indicator, if the verdict qualified.
+- **Analyses → Notes**: `Whisper threat intelligence`, and the other domain
+  Notes.
+- **Threats → Intrusion sets**: the actors named, linked to the observable.
 
-- **Knowledge → Relationships** has both `LINKS_TO outbound` (seed →
-  neighbour) and `LINKS_TO inbound` (neighbour → seed) rows, plus the
-  main-query relationships (RESOLVES_TO, MAIL_FOR, NAMESERVER_FOR…
-  collapsed to `related-to` with the original Whisper edge type
-  preserved in the relationship description).
-- **Analyses → Notes** panel shows two Notes:
-  - `Whisper threat intelligence` with the score/level/flags/feeds breakdown.
-  - `LINKS_TO neighbour overflow` (if either direction exceeds 25).
+## What is not in the bundle
 
-## What's still NOT in the bundle
-
-These are intentional MVP gaps tracked in [docs/qa-handoff.md](../qa-handoff.md):
-
-- Threat properties are NOT yet lifted into proper STIX `indicator` SDOs
-  with `indicator_types` and patterns. The Note is human-readable but not
-  machine-actionable for downstream rule engines.
-- Whisper edge semantics for non-LINKS_TO edges collapse to `related-to`
-  with the original type in `description`. Custom STIX relationship types
-  remain out of scope until OpenCTI supports them platform-side.
+- ATT&CK techniques as objects. They are in the Note only.
+- An Indicator for a node whose verdict is known-clean, ambiguous, or below
+  the configured level.
