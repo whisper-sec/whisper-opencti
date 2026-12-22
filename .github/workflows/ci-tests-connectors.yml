@@ -18,24 +18,19 @@
 #     same order) instead of a shared shell script.
 #   - Triggers are pull_request + push to main/develop (upstream uses monorepo
 #     path filters), PLUS schedule + workflow_dispatch - our addition.
-#   - The pycti reinstall from OpenCTI master runs only on schedule and
-#     workflow_dispatch, a deliberate departure from run_test.sh. Upstream
-#     tests the connectors-sdk of its own checkout against master pycti. This
-#     repo instead pins connectors-sdk to a commit and pycti to the exact
-#     version that commit declares (src/requirements.txt), so on a pull request
-#     or push the reinstall would only report OpenCTI's release cadence: every
-#     OpenCTI release would turn every unrelated change red until the lockstep
-#     bump of those two lines lands. Therefore:
-#       * pull_request / push test the pins we ship; `uv pip check` and the
-#         tests run against them.
-#       * schedule / workflow_dispatch reinstall pycti from OpenCTI master
-#         first, so `uv pip check` fails once OpenCTI has released a pycti that
-#         the pinned connectors-sdk commit does not declare - the signal to bump
-#         both lines. The daily cron surfaces that without waiting for a push;
-#         a manual dispatch re-checks right after a bump.
-#   - Added a failure-only diagnostic step that says which mode ran and
-#     compares our pycti pin against the connectors-sdk@master pin, so a
-#     failure is self-explaining.
+#   - run_test.sh force-installs pycti from OpenCTI master before testing. This
+#     repo pins connectors-sdk to a commit and pycti to the exact version that
+#     commit declares (src/requirements.txt), so doing that here would only
+#     report OpenCTI's release cadence. The `test` job therefore always tests
+#     the pins we ship, on every trigger.
+#   - The `pycti-drift` job (schedule and workflow_dispatch only) looks ahead
+#     instead. It installs the newest consistent pair, connectors-sdk@master and
+#     the pycti it declares, and runs the same tests against it:
+#       * our pins are behind, tests pass -> a warning annotation, job green.
+#         OpenCTI releases about weekly, so a lag on its own is normal; failing
+#         on it kept the nightly red for two months and hid everything else.
+#       * the tests fail against the new pair -> job red. That is a real
+#         incompatibility coming our way, and the reason to act.
 #   - Dropped the Codecov upload steps (no CODECOV_TOKEN in this repo).
 
 name: Tests Connectors
@@ -44,17 +39,14 @@ on:
   push:
     branches: [main, develop]
   pull_request:
-  # Daily drift check: the only unattended run that reinstalls pycti from
-  # OpenCTI master. It goes red once master's pycti no longer matches the exact
-  # pin of the connectors-sdk commit we ship, even when nothing is pushed here.
+  # Daily: re-test the shipped pins, and look ahead at the newest OpenCTI pair.
   schedule:
     - cron: '0 6 * * *'
-  # Manual run of the same drift check, e.g. right after a lockstep bump.
   workflow_dispatch:
 
 concurrency:
   # event_name is part of the key so a push to the default branch cannot cancel
-  # the scheduled drift run, which resolves to the same ref (and vice versa).
+  # the scheduled run, which resolves to the same ref (and vice versa).
   group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -68,17 +60,13 @@ jobs:
     name: Test internal-enrichment/whisper
     runs-on: ubuntu-latest
     env:
-      # Upstream resolves RELEASE_REF from the PR base branch; here it names only
-      # the OpenCTI ref the drift check reinstalls pycti from, always master
-      # (run_test.sh default: REF="${CIRCLE_TAG:-${RELEASE_REF:-master}}").
-      RELEASE_REF: master
       VENV_NAME: .temp_venv
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: "auto"
           python-version: "3.12"
@@ -96,22 +84,8 @@ jobs:
           source "$VENV_NAME/bin/activate"
           uv pip install -q -r tests/test-requirements.txt
 
-      # Drift check only. A pull_request or push keeps the pycti pinned in
-      # src/requirements.txt, the version that ships.
-      - name: Install latest version of pycti
-        id: install_master_pycti
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: |
-          source "$VENV_NAME/bin/activate"
-          uv pip uninstall pycti
-          uv pip install -q "git+https://github.com/OpenCTI-Platform/opencti.git@${RELEASE_REF}#subdirectory=client-python"
-          uv pip freeze | grep "connectors-sdk\|pycti" || true
-
-      # connectors-sdk pins an exact pycti version. On schedule and
-      # workflow_dispatch the pycti just installed from OpenCTI master is checked
-      # against it, so a newer OpenCTI release fails here: this is the drift
-      # gate. On a pull_request or push it checks the pinned set we ship
-      # (run_test.sh: `uv pip check || exit 1`).
+      # connectors-sdk pins an exact pycti version, so this fails when the two
+      # lines in src/requirements.txt disagree (run_test.sh: `uv pip check || exit 1`).
       - name: Check dependency consistency (uv pip check)
         run: |
           source "$VENV_NAME/bin/activate"
@@ -126,29 +100,53 @@ jobs:
           python -m pytest tests --cov --cov-append \
             --cov-report=xml --junitxml="test_outputs/tests/junit.xml" -q -rA  # exit non zero if no test run
 
-      # ---- our addition: make a failure self-explaining ---------------------
+  pycti-drift:
+    name: Look ahead at the newest pycti and connectors-sdk
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      VENV_NAME: .temp_venv
+      SDK_URL: git+https://github.com/OpenCTI-Platform/connectors.git@master#subdirectory=connectors-sdk
 
-      - name: Diagnose pycti pin drift
-        if: failure()
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          MASTER_REINSTALL: ${{ steps.install_master_pycti.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+
+      - name: Install libmagic (pycti runtime dep)
+        run: sudo apt-get update && sudo apt-get install -y libmagic1
+
+      - name: Install our requirements with the newest connectors-sdk
         run: |
-          if [ "$MASTER_REINSTALL" = skipped ]; then
-            echo "Mode: pins only. This $EVENT_NAME run did not install pycti from OpenCTI master, so this failure is not upstream drift."
-          else
-            echo "Mode: drift check. This $EVENT_NAME run attempted to install pycti from OpenCTI master (step result: $MASTER_REINSTALL)."
+          uv venv -p 3.12 "$VENV_NAME"
+          source "$VENV_NAME/bin/activate"
+          # Drop our two lockstep pins; connectors-sdk@master brings its own pycti.
+          grep -vE '^(pycti|connectors-sdk)' src/requirements.txt > ahead.txt
+          grep -vE '^-r ' tests/test-requirements.txt >> ahead.txt
+          echo "connectors-sdk @ ${SDK_URL}" >> ahead.txt
+          uv pip install -q -r ahead.txt
+          uv pip check
+
+      - name: Report how far our pins lag
+        run: |
+          source "$VENV_NAME/bin/activate"
+          ours="$(sed -n 's/^pycti==//p' src/requirements.txt)"
+          newest="$(python -c 'from importlib.metadata import version; print(version("pycti"))')"
+          commit="$(git ls-remote https://github.com/OpenCTI-Platform/connectors.git refs/heads/master | cut -f1)"
+          {
+            echo "| | pycti |"
+            echo "|---|---|"
+            echo "| pinned in src/requirements.txt | \`$ours\` |"
+            echo "| connectors-sdk@master | \`$newest\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ours" != "$newest" ]; then
+            echo "::warning file=src/requirements.txt,title=pycti pin is behind::pinned $ours, connectors-sdk@master declares $newest. Bump both lines together: pycti==$newest and connectors-sdk@$commit."
           fi
-          echo '::group::pycti pin comparison'
-          echo "Our pins (src/requirements.txt):"
-          grep -E '^(pycti|connectors-sdk)' src/requirements.txt || echo "  (no pycti or connectors-sdk entry found)"
-          echo
-          echo "connectors-sdk@master pin (connectors-sdk/pyproject.toml):"
-          curl -fsSL https://raw.githubusercontent.com/OpenCTI-Platform/connectors/master/connectors-sdk/pyproject.toml | grep pycti \
-            || echo "  (no pycti entry found)"
-          echo '::endgroup::'
-          if [ "$MASTER_REINSTALL" = skipped ]; then
-            echo "Fix the change itself: a failing test, or pycti and the connectors-sdk commit in src/requirements.txt disagreeing (bump those two lines together)."
-          else
-            echo "If these versions differ, bump pycti and the connectors-sdk commit in src/requirements.txt together. If they match and uv pip check is what failed, connectors-sdk@master has not caught up with OpenCTI master yet: nothing to bump until it does."
-          fi
+
+      - name: Run our tests against the newest pair
+        run: |
+          source "$VENV_NAME/bin/activate"
+          python -m pytest tests -q

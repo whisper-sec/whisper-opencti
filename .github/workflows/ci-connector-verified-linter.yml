@@ -37,7 +37,7 @@ jobs:
     name: Lint internal-enrichment/whisper
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Stage the repo as internal-enrichment/whisper inside a synthetic
       # monorepo root. The exclude list mirrors the upstream port's file set
@@ -55,6 +55,8 @@ jobs:
             --exclude='.githooks' \
             --exclude='CODEOWNERS' \
             --exclude='LICENSE' \
+            --exclude='CONTRIBUTING.md' \
+            --exclude='tests/test_next_version.py' \
             --exclude='NOTICE' \
             --exclude='Makefile' \
             --exclude='docs' \
@@ -83,7 +85,7 @@ jobs:
             ./ "$RUNNER_TEMP/monorepo/internal-enrichment/whisper/"
 
       - name: Setup Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
