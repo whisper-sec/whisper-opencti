@@ -35,7 +35,7 @@ never create a `docs/CICD.md` twin).
 | Docker Compose | v2 (Compose CLI plugin — the Makefile invokes `docker compose`, not the standalone `docker-compose` binary) | `docker compose version` |
 | make | any (GNU make) | `make --version` |
 
-No `.nvmrc`/`.tool-versions`/language-version-manager file is committed for Python (`.python-version` is gitignored, not tracked) — the only enforced pin is `requires-python = ">=3.11"` in `pyproject.toml`. **Gotcha observed while writing this doc**: running the test suite under a system Python older than 3.11 (e.g. 3.9) fails at collection with `ImportError: cannot import name 'UTC' from 'datetime'` (`src/connector/connector.py` uses `datetime.UTC`, added in 3.11) — make sure `python3 --version` reports `>=3.11` before creating a local venv.
+No `.nvmrc`/`.tool-versions`/language-version-manager file is committed for Python (`.python-version` is gitignored, not tracked) — the only enforced pin is `requires-python = ">=3.11"` in `pyproject.toml`. **Gotcha observed while writing this doc**: running the test suite under a system Python older than 3.11 (e.g. 3.9) fails at collection with `ImportError: cannot import name 'UTC' from 'datetime'` (`src/connector/converter_to_stix.py` uses `datetime.UTC`, added in 3.11) — make sure `python3 --version` reports `>=3.11` before creating a local venv.
 
 macOS note: this checkout sits on a **case-insensitive filesystem** — `docs/architecture.md` and `docs/ci-cd-guide.md` are the canonical doc names; never create `docs/ARCHITECTURE.md` / `docs/CICD.md` alongside them.
 
@@ -67,7 +67,7 @@ macOS note: this checkout sits on a **case-insensitive filesystem** — `docs/ar
    source .venv/bin/activate
    pip install -r tests/test-requirements.txt -r requirements-dev.txt
    ```
-   Expect: `tests/test-requirements.txt` pulls in `src/requirements.txt` itself (via `-r ../src/requirements.txt`, resolved relative to that file), so this one command installs runtime + test + lint/format dependencies together. This mirrors the command already established in `docs/ci-cd-guide.md`'s Local Development section. Note: `README.md`'s own "Local Setup" snippet (`pip install -r src/requirements.txt -r requirements-dev.txt`) omits `tests/test-requirements.txt` and so does not install `pytest`/`responses` — flagged as an open question below.
+   Expect: `tests/test-requirements.txt` pulls in `src/requirements.txt` itself (via `-r ../src/requirements.txt`, resolved relative to that file), so this one command installs runtime + test + lint/format dependencies together. This mirrors the command already established in `docs/ci-cd-guide.md`'s Local Development section. Note: `README.md`'s own "Local Setup" snippet (`pip install -r src/requirements.txt -r requirements-dev.txt`) omits `tests/test-requirements.txt` and so does not install `pytest`/`responses`. Use the command above for tests.
 
 5. Bring up the dev stack (builds the connector from `./src/` via `Dockerfile`):
    ```bash
@@ -77,10 +77,10 @@ macOS note: this checkout sits on a **case-insensitive filesystem** — `docs/ar
 
 6. Log in to OpenCTI at the printed URL (`http://localhost:8080` with the committed defaults) using `OPENCTI_ADMIN_EMAIL` / `OPENCTI_ADMIN_PASSWORD` from `.env` (`admin@whisper.local` / `ChangeMe-dev-only` — dev-only, never reuse in production).
 
-**Open question**: `README.md`'s "Local Setup" section documents `make docker-build` as a step, but no `docker-build` target exists in the `Makefile` (confirmed: `.PHONY` list and target definitions both omit it) — likely stale documentation in README, not a Makefile gap. To build the image directly instead, use `docker build -t whisper-opencti:test .` (see `docs/ci-cd-guide.md` → CI Workflow → Job 5).
+To build the image directly, use `docker build -t whisper-opencti:test .` (see `docs/ci-cd-guide.md` → CI Workflow → Job 5). The `Makefile` has no `docker-build` target.
 
 ## Env Vars
-<!-- source: .env.example, docker-compose.base.yml, docker-compose.dev.yml, docker-compose.qa.yml, README.md (Configuration), verified: read all five files, cross-checked every ${VAR} reference against .env.example, date: 2026-07-18 -->
+<!-- source: .env.example, docker-compose.base.yml, docker-compose.dev.yml, docker-compose.qa.yml, README.md (Configuration), verified: read all five files, cross-checked every ${VAR} reference against .env.example, date: 2026-12-22 -->
 
 Single source of truth: **`.env.example`** (committed, working dev defaults for every key) → copy to `.env` (gitignored) per [Setup](#setup) above. The Makefile's Compose invocations (`--env-file .env`) read only `.env` — there is no fallback. The connector itself also accepts the same keys via a mounted `config.yml` (see `config.yml.sample`) as an alternative to environment variables, for deployments that don't use the dev/QA compose stacks.
 
@@ -100,6 +100,7 @@ Single source of truth: **`.env.example`** (committed, working dev defaults for 
 | `CONNECTOR_ID` | UUIDv4 identifying this connector instance to OpenCTI | Yes (dev default provided) | `.env.example`; generate a fresh one per real instance with `uuidgen` and keep it stable across restarts |
 | `WHISPER_CONNECTOR_VERSION` | GHCR image tag pulled by the **QA stack only** (`make qa-up`) | Yes, for the QA stack (default `v0.1.0`) | `.env.example`; set to a tag from the [releases page](https://github.com/whisper-sec/whisper-opencti/releases) to validate a specific release/RC |
 | `WHISPER_API_URL` | Base URL of the Whisper graph API | Yes (default `https://graph.whisper.security`) | `.env.example` |
+| `WHISPER_INDICATOR_MIN_LEVEL` | Lowest Whisper verdict level that also creates an Indicator: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` or `OFF` | No (default `MEDIUM`) | Commented out in `.env.example`. The dev and QA compose files carry a commented line that reads it; uncomment that line to use it. |
 
 Additional connector-only variables exist (`CONNECTOR_TYPE`, `CONNECTOR_NAME`, `CONNECTOR_SCOPE`, `CONNECTOR_AUTO`, `CONNECTOR_LOG_LEVEL`, `WHISPER_MAX_TLP`) but are **hardcoded in `docker-compose.dev.yml`/`docker-compose.qa.yml`** rather than sourced from `.env` — see those files or `README.md`'s Configuration tables if you need to override one for a manual (non-compose) deployment.
 
@@ -161,15 +162,19 @@ There is no documented way to point the dev/QA stacks at non-local (staging/shar
 - **Fix**: `make dev-down` before `make qa-up` (or vice versa). `make qa-up`'s own output prints this reminder.
 
 ### `WhisperAuthError` on every enrichment
-- **Cause**: `WHISPER_API_KEY` in `.env` is still the `.env.example` placeholder (`dev-placeholder-key`) or is otherwise invalid.
+- **Cause**: `WHISPER_API_KEY` in `.env` is still the `.env.example` placeholder (`dev-placeholder-key`) or is otherwise invalid. The enrichment fails; it does not report "No Whisper data".
 - **Fix**: set a real key in `.env`, then `make dev-restart` (or `make qa-restart`) to pick it up.
+
+### Work item fails with "the daily request quota ... is spent" (or "hourly")
+- **Cause**: the Whisper API key has no requests left. The connector reads the quota first and stops before sending any lookup. A domain costs up to 10 requests, an IPv4 address 8, an IPv6 address 7, an AS number 4.
+- **Fix**: wait for the reset time in the message, or use a key with more quota. Low quota alone does not fail the work item: the least important lookups are skipped and named in the status line.
 
 ### Connector container crash-loops or never appears in OpenCTI
 - **Cause**: usually a bad config (missing `OPENCTI_URL`/`OPENCTI_TOKEN`, invalid `CONNECTOR_ID`) if crash-looping; if the container is up but absent from the OpenCTI connector list, it usually can't reach RabbitMQ.
 - **Fix**: `make dev-logs | grep connector-whisper`; verify the platform-side `RABBITMQ__` env vars and Docker network match; see [Run & Debug](#run--debug) for the GraphQL registration check.
 
 ### `pytest` fails at collection with `ImportError: cannot import name 'UTC' from 'datetime'`
-- **Cause**: running under a Python interpreter older than 3.11 (e.g. the OS-provided Python 3.9) — `src/connector/connector.py` imports `datetime.UTC`, added in Python 3.11, and `pyproject.toml` pins `requires-python = ">=3.11"` accordingly.
+- **Cause**: running under a Python interpreter older than 3.11 (e.g. the OS-provided Python 3.9) — `src/connector/converter_to_stix.py` imports `datetime.UTC`, added in Python 3.11, and `pyproject.toml` pins `requires-python = ">=3.11"` accordingly.
 - **Fix**: create the local venv with a 3.11+ interpreter (`python3 --version` to check first; use `python3.11`/`python3.12` explicitly if the default `python3` resolves to something older).
 
 ### isort reorders imports inside `.venv-sdk` / breaks pylint's plugin loading

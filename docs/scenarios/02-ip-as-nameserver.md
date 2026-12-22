@@ -1,159 +1,78 @@
-# Scenario 2 - IP used as a nameserver
+# Scenario 2 - An IP and its announcing network
 
 **Seed**: an `IPv4-Addr` observable with value `1.1.1.1`.
 
-**Goal**: surface every domain whose authoritative nameserver record points at
-this IP. Useful when investigating shared-hosting or nameserver-as-IOC
-patterns.
+**Goal**: see which names resolve to an address, where it is, which network
+announces it, and which names it is known by.
 
 ## What happens in OpenCTI
 
 1. Create observable `IPv4-Addr`, value `1.1.1.1`.
 2. **Enrichment → Whisper**.
-3. Connector returns the related domains as `domain-name` SCOs linked back to
-   the IP via `related-to`.
+3. The connector reads the key's quota, runs 8 lookups (7 for an IPv6 address)
+   plus the uncharged DNS history, and ships one bundle.
 
 ## What the connector does
 
-### Cypher query
+### The lookups
 
-```cypher
-MATCH (n:IPV4 {name: $value})-[r]-(m) RETURN n, r, m LIMIT $limit
-```
+`<neighbour columns>` stands for `rel`, `label`, `name`, `displayName`,
+`orgName` and the four verdict columns.
 
-with `$value = "1.1.1.1"` and `$limit = 50`.
+| Lookup | Query shape |
+| --- | --- |
+| Threat context | `CALL whisper.context("1.1.1.1") YIELD feeds, actors, techniques, truncated OPTIONAL MATCH (n:IPV4 {name: "1.1.1.1"}) RETURN ...` |
+| Hostnames and location | `MATCH (n:IPV4 {name: "1.1.1.1"})-[r:RESOLVES_TO\|SPF_IP\|LOCATED_IN\|HAS_COUNTRY]-(m) RETURN <neighbour columns> LIMIT 50 PER TYPE(r)` |
+| Announcing network | `MATCH (n:IPV4 {name: "1.1.1.1"})-[:ANNOUNCED_BY]->(ap:ANNOUNCED_PREFIX)<-[:ROUTES]-(asn:ASN) RETURN ap.name AS prefix, asn.name AS asn, asn.orgName AS orgName, ap.threatScore, ap.threatLevel, ap.isAnycast, ap.isMoas, ap.isWithdrawn, ap.rpkiStatus LIMIT 10` |
+| Registered prefix | `MATCH (n:IPV4 {name: "1.1.1.1"})-[:BELONGS_TO]->(p) RETURN p.name AS prefix LIMIT 10` |
+| Reverse DNS | `MATCH (n:IPV4 {name: "1.1.1.1"})-[r:HAS_PTR]->(m:HOSTNAME) RETURN <neighbour columns> LIMIT 50 PER TYPE(r)`. Its own lookup, because the graph refuses `HAS_PTR` mixed with other edge types. |
+| Catalog (x3) | `whisper.identify`, `whisper.assess`, `whisper.explain` (IPv6 skips `identify`) |
+| DNS history (not charged) | `CALL whisper.history.dnsReverse("1.1.1.1", {limit: 200}) ...` |
 
-### Real Whisper response (first 4 rows)
+The prefix lookup is separate from the announcing network lookup, so if one
+fails the other still ships.
 
-```json
-{
-  "success": true,
-  "columns": ["n", "r", "m"],
-  "rows": [
-    {
-      "n": {"nodeId": "3051289139", "label": "IPV4", "name": "1.1.1.1"},
-      "r": {"type": "NAMESERVER_FOR"},
-      "m": {"nodeId": "110950793", "label": "HOSTNAME", "name": "colnet.com.ar"}
-    },
-    {
-      "n": {"nodeId": "3051289139", "label": "IPV4", "name": "1.1.1.1"},
-      "r": {"type": "NAMESERVER_FOR"},
-      "m": {"nodeId": "110950798", "label": "HOSTNAME", "name": "www.colnet.com.ar"}
-    },
-    {
-      "n": {"nodeId": "3051289139", "label": "IPV4", "name": "1.1.1.1"},
-      "r": {"type": "NAMESERVER_FOR"},
-      "m": {"nodeId": "111276646", "label": "HOSTNAME", "name": "estudiojcs.com.ar"}
-    },
-    {
-      "n": {"nodeId": "3051289139", "label": "IPV4", "name": "1.1.1.1"},
-      "r": {"type": "NAMESERVER_FOR"},
-      "m": {"nodeId": "111276649", "label": "HOSTNAME", "name": "www.estudiojcs.com.ar"}
-    }
-  ],
-  "statistics": {"rowCount": 8, "executionTimeMs": 0}
-}
-```
+### How rows become STIX
 
-### How the result parser handles it
+| Row | Result |
+| --- | --- |
+| `RESOLVES_TO` from a hostname | `domain-name` SCO, `resolves-to` with the hostname as source, description `RESOLVES_TO` |
+| `HAS_COUNTRY`, `LOCATED_IN` | `location` SDO (country, or city and country), `related-to` with the edge name as description |
+| announcing network | `autonomous-system` SCO (number, plus operator name when known), `related-to` from the IP, description `ANNOUNCED_BY` |
+| `HAS_PTR` | `domain-name` SCO, `related-to`, description `HAS_PTR` |
 
-The seed `1.1.1.1` (label `IPV4`) maps cleanly to an `ipv4-addr` SCO. Each
-`m` is a hostname that gets a `domain-name` SCO. `NAMESERVER_FOR` isn't in the
-parser's edge-translation table, so each edge becomes a STIX `related-to`
-relationship - with the IP as source and the hostname as target (the parser
-preserves row order for non-directional STIX rels).
+Cities are read from the readable `displayName`, for example `Sydney, AU`. The
+district is dropped, so one city is one OpenCTI location.
 
-The seed node is deduped across the eight rows so only one `ipv4-addr` SCO is
-emitted, but eight `domain-name` SCOs and eight relationships ship in the
-bundle.
+### Notes
 
-### Resulting STIX bundle (trimmed)
-
-```json
-{
-  "type": "bundle",
-  "objects": [
-    {"type": "identity",     "id": "identity--<whisper-author>",    "name": "Whisper", "identity_class": "organization"},
-    {"type": "ipv4-addr",    "id": "ipv4-addr--<uuid-of-1.1.1.1>",  "value": "1.1.1.1"},
-    {"type": "domain-name",  "id": "domain-name--<uuid-of-colnet>", "value": "colnet.com.ar"},
-    {"type": "domain-name",  "id": "domain-name--<uuid-of-wwwcol>", "value": "www.colnet.com.ar"},
-    {
-      "type": "relationship",
-      "relationship_type": "related-to",
-      "source_ref": "ipv4-addr--<uuid-of-1.1.1.1>",
-      "target_ref": "domain-name--<uuid-of-colnet>"
-    },
-    {
-      "type": "relationship",
-      "relationship_type": "related-to",
-      "source_ref": "ipv4-addr--<uuid-of-1.1.1.1>",
-      "target_ref": "domain-name--<uuid-of-wwwcol>"
-    }
-  ]
-}
-```
-
-## Supplementary network context (issue #48 Phase C)
-
-For every `IPv4-Addr` / `IPv6-Addr` seed the connector also issues a
-2-hop chain query followed by two 1-hop lookups (`HAS_NAME` for the ASN
-label and `BELONGS_TO` for the static prefix), each within the depth-2
-`ANONYMOUS` cap (issue #60). The result is folded into:
-
-- a real `Autonomous-System` SCO in the bundle (clickable in OpenCTI,
-  deduped by the stix2 library's deterministic SCO ID, keyed off the AS
-  number);
-- a `related-to` relationship `IP → AS` tagged
-  `description="ANNOUNCED_BY"` so analysts can distinguish the announcing
-  AS from any other ASN they later add by hand;
-- a `Whisper network context` Note attached to the seed with the
-  announced prefix, BGP flags (`anycast`, `MOAS`, `withdrawn`), the
-  `ANNOUNCED_PREFIX`-level threat level + score, and the static
-  allocation prefix if different from the announced one.
-
-So a fresh enrichment of `1.1.1.1` produces, on top of the eight
-`NAMESERVER_FOR` rows above:
-
-```json
-{
-  "type": "autonomous-system", "id": "autonomous-system--<uuid>",
-  "number": 13335, "name": "CLOUDFLARENET, US"
-},
-{
-  "type": "relationship", "relationship_type": "related-to",
-  "description": "ANNOUNCED_BY",
-  "source_ref": "ipv4-addr--<uuid-of-1.1.1.1>",
-  "target_ref": "autonomous-system--<uuid>"
-},
-{
-  "type": "note", "abstract": "Whisper network context",
-  "content": "Announced by: AS13335 (CLOUDFLARENET, US)\nAnnounced prefix: 1.1.1.0/24\nBGP flags: anycast\nANNOUNCED_PREFIX threat: LOW (score 1.0)",
-  "object_refs": ["ipv4-addr--<uuid-of-1.1.1.1>"]
-}
-```
-
-If Whisper has threat-feed listings or non-zero `threatScore` on the IP
-itself, a second `Whisper threat intelligence` Note ships alongside (see
-[scenario 3](./03-threat-intel-pivot.md) for that shape).
+- `Whisper network context`: the announcing network or networks (more than one
+  is normal for anycast), the announced prefix, routing flags (anycast, MOAS,
+  withdrawn), RPKI status, the prefix's threat level and score, and a
+  registered prefix when it differs from the announced one.
+- `Whisper past DNS records`: DNS records that no longer hold, newest first.
+- `Whisper graph catalog assessment`: operator, posture and score.
+- `Whisper threat intelligence`: when the address has a verdict or listings.
+  A public resolver sits on many lists because of the names that resolve to
+  it. The Note keeps those apart as feeds naming a host that resolves to the
+  address, and the verdict line says what its coverage means (for example
+  `known-clean`: a source assessed it and found it clean). A `known-clean`
+  verdict gets no Indicator.
+- `Whisper results not shown`: if a lookup hit its cap of 50 (for example
+  "Whisper found at least 50 hostnames that resolve to it; showing 50."), or the
+  DNS history filled its 200 records.
 
 ## What you should see in OpenCTI
 
-On the `1.1.1.1` observable:
+On the `1.1.1.1` observable, **Knowledge → Relationships** lists the hostnames,
+the locations and one `ANNOUNCED_BY` row pointing at the announcing AS.
+**Analyses → Notes** lists the Notes above.
 
-- **Knowledge → Relationships** shows eight `NAMESERVER_FOR`-equivalent
-  rows (collapsed to `related-to` with the original edge type in
-  `description`), plus one `ANNOUNCED_BY` row pointing at the
-  Cloudflare AS.
-- **Analyses → Notes** has at least the `Whisper network context` Note;
-  if the IP is threat-listed, a `Whisper threat intelligence` Note too.
+## Why `related-to` and a description
 
-## Why "related-to" instead of something specific
-
-STIX 2.1's standard relationship vocabulary doesn't have a `nameserver-for`
-type. The closest, semantically, would be a custom relationship type - which
-OpenCTI accepts but breaks downstream STIX consumers that strictly validate.
-For the MVP we lean on `related-to` and rely on the source/target types
-+ the `description` field to convey "this IP is a nameserver for this
-domain" (`description="NAMESERVER_FOR"`) vs "this IP is announced by this
-ASN" (`description="ANNOUNCED_BY"`). Custom STIX relationship types
-require platform-side support and remain out of scope for the MVP.
+STIX has no `nameserver-for` or `announced-by` relationship. A custom type
+would be the natural answer, but OpenCTI 7.261215.0 rejected a custom
+`nameserver-for`, the same with an extension definition, and
+`x-whisper-nameserver-for`, each with "Only stix-core-relationship can be
+created through this method". So the connector uses `related-to` and puts the
+kind in the `description`.

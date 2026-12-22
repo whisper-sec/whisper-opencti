@@ -1,31 +1,32 @@
 # Sample enrichment scenarios
 
-Three worked walk-throughs that each show:
+Three walk-throughs. Each shows:
 
 1. The seed observable in OpenCTI.
-2. The Cypher query the connector executes against Whisper.
-3. The actual response Whisper returns (real data, captured at the time of
-   writing - your results will differ as the graph evolves).
-4. The STIX 2.1 bundle the connector ships back to OpenCTI.
+2. The lookups the connector sends to Whisper, from
+   [src/connector/queries.py](../../src/connector/queries.py).
+3. The shape of the rows that come back and how each becomes STIX.
+4. What to expect in OpenCTI.
+
+The walk-throughs describe shapes, not captured data. The graph changes, so
+counts, verdicts and neighbours differ from run to run. Check types and
+descriptions, not exact values.
 
 Every non-empty bundle leads with the `Whisper` author `Identity`
-(organization). All other objects are attributed to it - SDOs,
-relationships, and Notes via `created_by_ref`, SCOs via the OpenCTI
-`x_opencti_created_by_ref` custom property - so enriched entities show
-**Whisper** as their author in the UI. The trimmed bundles in the
-walk-throughs show the leading Identity but omit the per-object authorship
-refs for brevity.
+(organization). All other objects except Intrusion Sets are attributed to it:
+SDOs, relationships and Notes through `created_by_ref`, SCOs through the
+OpenCTI `x_opencti_created_by_ref` custom property.
 
-Use these to learn the connector's behaviour, to demo it, or to reproduce a
-specific outcome when comparing two builds.
+Every lookup is one request against the key's quota. A domain takes up to 10,
+an IPv4 address 8, an IPv6 address 7, an AS number 4. See
+[Requests and Quota](../../README.md#requests-and-quota).
 
 | # | Scenario | Demonstrates |
 | --- | --- | --- |
-| 1 | [Domain DNS + nameserver pivot](./01-domain-dns-pivot.md) | `RESOLVES_TO` direction normalisation, `NAMESERVER_FOR` falling back to `related-to`, Whisper labelling some IPs as `HOSTNAME` |
-| 2 | [IP used as a nameserver](./02-ip-as-nameserver.md) | An `IPV4` seed surfacing the domains served by it, deduplication across rows |
-| 3 | [Threat-relevant hostname pivot](./03-threat-intel-pivot.md) | `LINKS_TO` web-hyperlink edges, dropped neighbours (FEED_SOURCE), reading the threat properties on the seed node |
+| 1 | [Domain DNS + nameserver pivot](./01-domain-dns-pivot.md) | Fact and pivot descriptions, `resolves-to` direction, an IP-shaped `HOSTNAME`, the capped-results Note |
+| 2 | [IP and its announcing network](./02-ip-as-nameserver.md) | An IP seed: hostnames, location, announcing AS, network context, reverse DNS |
+| 3 | [Threat-listed domain](./03-threat-intel-pivot.md) | The threat intelligence Note, Indicators, Intrusion Sets, web links |
 
-All three were run against the live Whisper graph via the `whisper-graph` MCP
-server. To replicate against your own OpenCTI instance, follow the
-[local dev stack quickstart](../../README.md#quickstart--local-dev-stack) and
-set a real `WHISPER_API_KEY` in [.env.dev](../../.env.dev) first.
+To replicate against your own OpenCTI instance, follow the
+[local dev stack quickstart](../../README.md#local-dev-stack) and set a real
+`WHISPER_API_KEY` in `.env` first.
