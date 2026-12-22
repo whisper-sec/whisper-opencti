@@ -13,6 +13,7 @@ page; relative links between files map 1:1 onto site paths.
 | [configuration.md](./configuration.md) | `/docs/integrations/opencti/configuration` | Configuration |
 | [enrichment.md](./enrichment.md) | `/docs/integrations/opencti/enrichment` | Search Commands (core feature page) |
 | [data-mapping.md](./data-mapping.md) | `/docs/integrations/opencti/data-mapping` | CIM Mapping (reference page) |
+| [brand-protection.md](./brand-protection.md) | `/docs/integrations/opencti/brand-protection` | - |
 | [troubleshooting.md](./troubleshooting.md) | `/docs/integrations/opencti/troubleshooting` | (Splunk folds this into other pages) |
 
 ## Notes for the web team

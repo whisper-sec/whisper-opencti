@@ -21,6 +21,7 @@ Behaviour spec: **Feature → Specification → Behaviour details**. Each Specif
 - [Row → Node Translation](#feature-row--node-translation) - label mapping, IP-shaped hostnames, RFC 1035
 - [STIX Bundle Assembly](#feature-stix-bundle-assembly) - deterministic IDs, author, self-loop guard
 - [Connector Configuration](#feature-connector-configuration) - `opencti:`, `connector:`, `whisper:` blocks
+- [Brand Protection Feed Import](#feature-brand-protection-feed-import) - lookalike domains of tracked brands, on a schedule
 - [OpenCTI Startup Retry](#feature-opencti-startup-retry) - quiet retry while OpenCTI boots
 
 ---
@@ -389,8 +390,28 @@ A level the graph does not give prints no line in any of these notes.
 
 ---
 
+## Feature: Brand Protection Feed Import
+<!-- source: src/feed_main.py, src/connector/brand_feed.py, src/connector/settings.py (BrandFeedSettings); verified: tests/test_brand_feed.py, end to end in OpenCTI 7.261215.0; date: 2026-12-23 -->
+
+### Specification: Import Each Brand's Lookalikes
+
+- **Trigger**: `python -m src.feed_main`, then every `CONNECTOR_DURATION_PERIOD` (default six hours).
+- **Effect**: one work item and one bundle per brand. `GET /brands` lists the brands when `WHISPER_BRANDS` is empty, `GET /brands/{brand}/stix` returns the objects.
+
+**Behaviour details**
+
+- **Selection**: Indicators at or above `WHISPER_BRAND_MIN_SEVERITY` (`medium` default, or `high`) and what their relationships lead to. The bare domains the feed lists below medium are dropped.
+- **IDs** come from the feed, so a second import updates the same objects.
+- **Score**: 50, 75 or 90 for medium, high or critical. **Labels**: `whisper-brand:`, `whisper-severity:`, `whisper-type:`, `whisper-status:`. A changed severity or status removes its old label (`replace_label`).
+- **`valid_from`** is the feed's `modified` time, because OpenCTI counts the expiry from it.
+- **Dropped lookalikes**: an active Indicator with the brand's label that the feed no longer reports is revoked and labelled `whisper-status:closed`. One that also has a `whisper:<level>` label is left alone. A closed one the feed reports again is reactivated. An Indicator an analyst revoked has no `closed` label and is not reactivated, but OpenCTI itself restarts it when its score changes.
+- **Failures**: a brand that cannot be read becomes a failed work item with the reason. The others are still imported. A rejected key or a rate limit ends the loop. The run then raises, so `last_run` is not saved. Nothing is revoked for a brand that could not be read.
+- **Key**: sent as `X-API-Key`, never logged.
+
+---
+
 ## Feature: OpenCTI Startup Retry
-<!-- source: src/main.py; verified: read; tests/test_main.py; date: 2026-12-22 -->
+<!-- source: src/connector/startup.py, src/main.py; verified: read; tests/test_main.py; date: 2026-12-22 -->
 
 ### Specification: Quiet Retry While OpenCTI Boots
 

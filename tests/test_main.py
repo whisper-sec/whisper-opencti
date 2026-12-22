@@ -1,4 +1,4 @@
-"""Tests for the connector entrypoint's OpenCTI startup retry (src/main.py).
+"""Tests for the connector entrypoint's OpenCTI startup retry (src/connector/startup.py).
 
 The connector boots before OpenCTI's GraphQL API is ready on a fresh stack;
 ``_build_helper`` must retry the (health-checking) helper construction quietly
@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import src.main as main_mod
+from src.connector import startup
 
 
 def test_build_helper_retries_until_opencti_reachable(monkeypatch):
@@ -25,7 +26,7 @@ def test_build_helper_retries_until_opencti_reachable(monkeypatch):
 
     sleeps: list[int] = []
     monkeypatch.setattr(main_mod, "OpenCTIConnectorHelper", fake_helper)
-    monkeypatch.setattr(main_mod.time, "sleep", lambda d: sleeps.append(d))
+    monkeypatch.setattr(startup.time, "sleep", lambda d: sleeps.append(d))
 
     # pycti's "api" logger is muted during the wait and must be restored.
     logging.getLogger("api").setLevel(logging.INFO)
@@ -48,7 +49,7 @@ def test_build_helper_reraises_config_errors_immediately(monkeypatch):
         raise ValueError("A TOKEN must be set")
 
     monkeypatch.setattr(main_mod, "OpenCTIConnectorHelper", fake_helper)
-    monkeypatch.setattr(main_mod.time, "sleep", lambda d: None)
+    monkeypatch.setattr(startup.time, "sleep", lambda d: None)
 
     with pytest.raises(ValueError, match="TOKEN"):
         main_mod._build_helper({}, max_retries=5, retry_delay=1)
@@ -60,7 +61,7 @@ def test_build_helper_gives_up_after_budget_exhausted(monkeypatch):
         side_effect=ValueError("OpenCTI API is not reachable. Waiting...")
     )
     monkeypatch.setattr(main_mod, "OpenCTIConnectorHelper", helper)
-    monkeypatch.setattr(main_mod.time, "sleep", lambda d: None)
+    monkeypatch.setattr(startup.time, "sleep", lambda d: None)
 
     with pytest.raises(ValueError, match="not reachable"):
         main_mod._build_helper({}, max_retries=3, retry_delay=1)

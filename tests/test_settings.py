@@ -20,7 +20,7 @@ import pytest
 from connectors_sdk import ConfigValidationError
 from pydantic import SecretStr, ValidationError
 
-from src.connector.settings import ConnectorSettings, WhisperConfig
+from src.connector.settings import BrandFeedSettings, ConnectorSettings, WhisperConfig
 from tests.conftest import StubConnectorSettings
 
 # --- WhisperConfig field validation ----------------------------------------
@@ -131,7 +131,8 @@ def test_api_key_from_a_file_with_a_newline():
     assert WhisperConfig(api_url="x", api_key=" k\n").api_key.get_secret_value() == "k"
 
 
-def test_invalid_configuration_does_not_print_secrets(monkeypatch):
+@pytest.mark.parametrize("settings", [ConnectorSettings, BrandFeedSettings])
+def test_invalid_configuration_does_not_print_secrets(settings, monkeypatch):
     """The container log shows this error with its causes on a bad start."""
     # A missing field makes the error quote the block it belongs to.
     monkeypatch.delenv("OPENCTI_URL", raising=False)
@@ -139,7 +140,7 @@ def test_invalid_configuration_does_not_print_secrets(monkeypatch):
     monkeypatch.setenv("CONNECTOR_TYPE", "STREAM")
     monkeypatch.setenv("WHISPER_API_KEY", "whisper-key-value")
     with pytest.raises(ConfigValidationError) as exc:
-        ConnectorSettings()
+        settings()
     printed = "".join(traceback.format_exception(exc.value))
     assert "opencti.url" in printed
     assert "key-value" not in printed

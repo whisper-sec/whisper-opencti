@@ -12,8 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    CONNECTOR_VERSION=${VERSION} \
-    CONNECTOR_TYPE=INTERNAL_ENRICHMENT
+    CONNECTOR_VERSION=${VERSION}
 
 WORKDIR /opt/connector
 
@@ -42,13 +41,14 @@ RUN addgroup -S connector && \
     chown -R connector:connector /opt/connector
 USER connector
 
-# Liveness check: confirm the python entrypoint is alive. Internal-enrichment
-# connectors have no HTTP listener, so process existence is the simplest
-# meaningful signal. start-period covers OpenCTI / RabbitMQ connect time.
+# Liveness check: confirm the python entrypoint is alive. The connector has
+# no HTTP listener, so process existence is the simplest meaningful signal.
+# start-period covers OpenCTI / RabbitMQ connect time.
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
     CMD ./healthcheck.sh
 
 # Exec-form ENTRYPOINT, no shell wrapper - the upstream Verified linter
 # (VC402) forbids an entrypoint.sh shim. python is PID 1 either way, so
-# SIGTERM from `docker stop` still reaches the connector directly.
+# SIGTERM from `docker stop` still reaches the connector directly. The Brand
+# Protection feed import overrides it with `python -m src.feed_main`.
 ENTRYPOINT ["python", "-m", "src.main"]

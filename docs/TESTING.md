@@ -19,7 +19,7 @@ whisper-opencti has an automated unit layer, a weekly live smoke test, and a man
 
 | Layer | Framework | Lives in | What belongs here |
 |---|---|---|---|
-| unit | pytest | `tests/test_*.py`, fixtures in [conftest.py](../tests/conftest.py) | One file per source module: `queries.py`, `result_parser.py`, `notes.py`, `lookups.py`, `catalog.py`, `converter_to_stix.py`, `whisper_client.py` (HTTP mocked with `responses`), `settings.py`, plus `test_connector.py` for the callback end to end with `helper` and `client` as test doubles, and `test_main.py`. No live network calls. |
+| unit | pytest | `tests/test_*.py`, fixtures in [conftest.py](../tests/conftest.py) | One file per source module: `queries.py`, `result_parser.py`, `notes.py`, `lookups.py`, `catalog.py`, `converter_to_stix.py`, `whisper_client.py` and `brand_feed.py` (HTTP mocked with `responses`), `settings.py`, plus `test_connector.py` for the callback end to end with `helper` and `client` as test doubles, and `test_main.py`. No live network calls. |
 | live smoke | plain script | [tests/integration/smoke.py](../tests/integration/smoke.py), run by [integration.yml](../.github/workflows/integration.yml) | Runs every production query once against the live graph and checks that each response still has the columns the connector reads, and that the key ones hold a value. A tripwire for a renamed key or a removed procedure. Not a regression suite. pytest does not collect it. |
 | e2e | manual QA pass | [docs/qa-handoff.md](qa-handoff.md) + [docs/scenarios/](scenarios/) | A person runs `make qa-up` (pulls the published image) against a full OpenCTI stack and works through the TC-01 to TC-30 matrix by hand. Not a CI gate. |
 
