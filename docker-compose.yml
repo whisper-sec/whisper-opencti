@@ -7,7 +7,9 @@
 
 services:
   connector-whisper:
-    image: whisper-sec/whisper-opencti:latest
+    # Public image, no login. In production, replace `latest` with your
+    # OpenCTI version, for example 7.261215.0.
+    image: opencti/connector-whisper:latest
     restart: unless-stopped
     environment:
       - OPENCTI_URL=${OPENCTI_URL}

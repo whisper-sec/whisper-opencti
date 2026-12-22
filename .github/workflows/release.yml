@@ -1,5 +1,12 @@
 name: Release
 
+# Builds and publishes the image when a `v*` tag is pushed, signs it, attaches
+# an SBOM, and cuts the GitHub Release.
+#
+# Third-party actions are pinned to a commit: this job can write packages and
+# releases and can mint an OIDC identity, so a moved tag must not change what
+# runs here. Dependabot keeps the pins current.
+
 on:
   push:
     tags:
@@ -8,23 +15,28 @@ on:
 permissions:
   contents: write
   packages: write
+  # Keyless signing: cosign exchanges this job's OIDC token for a short-lived
+  # certificate, so there is no signing key to store or rotate.
+  id-token: write
 
 jobs:
   release:
     name: Build image, publish to GHCR, cut GitHub Release
     runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve version and image tags
         id: meta
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          TAGS="ghcr.io/${{ github.repository }}:${GITHUB_REF_NAME}"
+          TAGS="${IMAGE}:${GITHUB_REF_NAME}"
           # Only update :latest for non-prerelease tags (semver prereleases contain a hyphen).
           if [[ "$VERSION" != *-* ]]; then
-            TAGS="${TAGS}"$'\n'"ghcr.io/${{ github.repository }}:latest"
+            TAGS="${TAGS}"$'\n'"${IMAGE}:latest"
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           else
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
@@ -35,19 +47,20 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GHCR_PUSH_TOKEN }}
 
       - name: Build and push image
-        uses: docker/build-push-action@v6
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -56,9 +69,52 @@ jobs:
           build-args: |
             VERSION=${{ steps.meta.outputs.version }}
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Everything below addresses the image by digest, never by tag: a tag can
+      # move between two steps, the digest is the exact image that was built.
+      - name: Sign the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Generate the SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GHCR_PUSH_TOKEN }}
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Attach the SBOM as a signed attestation
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign attest --yes --type cyclonedx \
+            --predicate sbom.cdx.json "${IMAGE}@${DIGEST}"
+
+      # Fails the release if a consumer could not verify what was just published.
+      - name: Verify the signature and the SBOM attestation
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IDENTITY: https://github.com/${{ github.workflow_ref }}
+          ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          cosign verify --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer "$ISSUER" "${IMAGE}@${DIGEST}" > /dev/null
+          cosign verify-attestation --type cyclonedx \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer "$ISSUER" "${IMAGE}@${DIGEST}" > /dev/null
+          echo "Signature and SBOM attestation verified for ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           generate_release_notes: true
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           token: ${{ secrets.GHCR_PUSH_TOKEN }}
+          files: sbom.cdx.json

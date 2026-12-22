@@ -1,49 +1,34 @@
 # Installation
 
 Add the Whisper connector to an OpenCTI deployment you already run. The
-whole process is three steps: authenticate to the registry, add one
-service to your compose file, and verify the connector registered.
+whole process is three steps: choose the image, add one service to your
+compose file, and verify the connector registered.
 
 Before you start, check the [Requirements](./requirements.md).
 
-## 1. Authenticate to the registry
+## 1. Choose the image
 
-The image lives in a private GitHub Container Registry package. Create a
-GitHub personal access token with the `read:packages` scope (Whisper will
-have authorized your GitHub account for the package), then log in:
+The connector is listed on the [Filigran XTM Hub](https://hub.filigran.io/en/cybersecurity-solutions/opencti-integrations/whisper),
+and its image is public on Docker Hub. Filigran publishes it with each OpenCTI
+release, so use the tag that matches your OpenCTI version:
+
+```bash
+docker pull opencti/connector-whisper:7.261215.0
+```
+
+No login or token is needed.
+
+Whisper can also give you access to its own registry, where new connector
+releases appear before they reach the public image. That registry is private:
+create a GitHub personal access token with the `read:packages` scope, ask
+Whisper to authorize your account, then:
 
 ```bash
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <your-github-username> --password-stdin
-```
-
-Expected output: `Login Succeeded`.
-
-> If your organization enforces SSO on the token, authorize it for the
-> `whisper-sec` org on GitHub's token settings page first. Without that,
-> `docker login` fails with `denied`.
-
-## 2. Pull the image
-
-```bash
 docker pull ghcr.io/whisper-sec/whisper-opencti:<version>
 ```
 
-Replace `<version>` with the current release tag. Whisper publishes:
-
-| Tag | Use when |
-| --- | --- |
-| `vMAJOR.MINOR.PATCH` | Production. Pin to a specific release. |
-| `vMAJOR.MINOR.PATCH-rcN` | Release candidates, for pre-release validation. |
-| `latest` | The most recent stable release. Only if you accept automatic updates on `docker pull`. |
-
-To confirm what you pulled:
-
-```bash
-docker inspect ghcr.io/whisper-sec/whisper-opencti:<version> \
-  | jq -r '.[0].Config.Labels."org.opencontainers.image.version"'
-```
-
-## 3. Add the service to your compose file
+## 2. Add the service to your compose file
 
 Paste this into the compose file that runs your OpenCTI platform, on the
 same Docker network as the platform and RabbitMQ:
@@ -51,7 +36,7 @@ same Docker network as the platform and RabbitMQ:
 ```yaml
 services:
   connector-whisper:
-    image: ghcr.io/whisper-sec/whisper-opencti:<version>
+    image: opencti/connector-whisper:7.261215.0
     restart: unless-stopped
     environment:
       - OPENCTI_URL=http://opencti:8080

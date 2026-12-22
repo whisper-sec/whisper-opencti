@@ -25,7 +25,7 @@ GitHub hosts whisper-opencti at `whisper-sec/whisper-opencti`: source control, c
 
 | Context | URL / ID | Notes |
 |---|---|---|
-| This repo (origin) | https://github.com/whisper-sec/whisper-opencti | Default and integration branch `develop`; `develop` and `main` are protected. |
+| This repo (origin) | https://github.com/whisper-sec/whisper-opencti | Default and integration branch `develop`. Changes reach `develop` and `main` through pull requests; no branch protection rule enforces it. |
 | Fork remote | https://github.com/elakkuvan-r/connectors.git | Staging ground for upstream PRs (confirmed via `git remote -v`). |
 | Upstream remote | https://github.com/OpenCTI-Platform/connectors.git | Canonical connectors monorepo; this connector's upstream home is `internal-enrichment/whisper/`. |
 | GHCR image | `ghcr.io/whisper-sec/whisper-opencti` | Pushed by [.github/workflows/release.yml](../.github/workflows/release.yml) on `v*` tags; pulled by [docker-compose.qa.yml](../docker-compose.qa.yml) via `WHISPER_CONNECTOR_VERSION`. |
@@ -47,9 +47,10 @@ gh run list --branch develop
 # List the workflows configured for this repo
 gh workflow list
 
-# Tag and push a release (full walkthrough in docs/ci-cd-guide.md "Release Process")
-git tag -a v1.0.0 -m "Release v1.0.0"
-git push origin v1.0.0
+# Release: label the develop -> main pull request, then merge it.
+# auto-tag.yml creates the tag and release.yml publishes the image
+# (full walkthrough in docs/ci-cd-guide.md).
+gh pr edit <number> --add-label release:minor
 
 # Validate a published GHCR image against a full local OpenCTI stack
 make qa-up
@@ -58,9 +59,9 @@ make qa-up
 ### Escalation & links
 
 - GitHub platform status: https://www.githubstatus.com
-- CI failures: start at the failing job under Actions (URL above). [docs/ci-cd-guide.md](ci-cd-guide.md) maps each of the seven configured workflows (`ci`, `ci-connector-verified-linter`, `ci-tests-connectors`, `ci-unused-deps`, `gh-do-not-merge-label`, `gh-pr-check-conventions`, `release`) to fixes.
-- Catalog-conformance failures: the "Connector Verified Linter" job checks `__metadata__/connector_manifest.json` against upstream naming rules. Two intentional deviations are recorded with reasons in [.github/vclint-allowlist.txt](../.github/vclint-allowlist.txt) - this repo publishes its own `ghcr.io/whisper-sec/whisper-opencti` image rather than the upstream `opencti/connector-whisper` name, since the connector hasn't merged upstream yet.
-- Do not touch: `develop` and `main` are protected branches. Every change lands through a PR.
+- CI failures: start at the failing job under Actions (URL above). [docs/ci-cd-guide.md](ci-cd-guide.md) maps each configured workflow (`auto-tag`, `ci`, `ci-connector-verified-linter`, `ci-tests-connectors`, `ci-unused-deps`, `gh-do-not-merge-label`, `gh-pr-check-conventions`, `release`) to fixes.
+- Catalog-conformance failures: the "Connector Verified Linter" job checks `__metadata__/connector_manifest.json` against upstream naming rules. Intentional deviations are recorded with reasons in [.github/vclint-allowlist.txt](../.github/vclint-allowlist.txt).
+- Do not push to `develop` or `main` directly. Every change lands through a PR, and a merge into `main` publishes a release.
 
 ## Whisper API (WhisperGraph)
 <!-- source: .env.example, src/connector/whisper_client.py, src/connector/settings.py, README.md, docs/qa-handoff.md, __metadata__/connector_manifest.json; verified: read implementation + config; date: 2026-07-18 -->

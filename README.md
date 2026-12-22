@@ -57,13 +57,24 @@ returned that don't conform to RFC 1035.
 
 ## Installation
 
+The connector is listed on the [Filigran XTM Hub](https://hub.filigran.io/en/cybersecurity-solutions/opencti-integrations/whisper).
+There are two images:
+
+| Image | Access | Use it for |
+| --- | --- | --- |
+| `opencti/connector-whisper` | Public on Docker Hub, no login. Published by Filigran with each OpenCTI release, so its tags are OpenCTI versions. | Any OpenCTI deployment. |
+| `ghcr.io/whisper-sec/whisper-opencti` | Private. Needs a GitHub token with `read:packages` and access granted by Whisper. | Release candidates and releases from this repository, before they reach the public image. |
+
+[Production / External Deployment](#production--external-deployment) has the
+steps for both.
+
 ### Requirements
 
 | Component | Version |
 | --- | --- |
-| OpenCTI platform | **7.260706.0** (verified). The platform and `pycti` are now released in lockstep on the same CalVer string - bumping one without the other will fail at connector registration time (mismatched GraphQL schema). |
+| OpenCTI platform | **7.261215.0** (verified). The platform and `pycti` are now released in lockstep on the same CalVer string - bumping one without the other will fail at connector registration time (mismatched GraphQL schema). |
 | Python (image runtime) | 3.12 (alpine) |
-| `pycti` | 7.260706.0 (pinned to match the platform version exactly) |
+| `pycti` | 7.261215.0 (pinned to match the platform version exactly) |
 | `pydantic` | >=2.8.2, <3.0.0 |
 | `stix2` | 3.0.1 |
 | `validators` | 0.35.0 |
@@ -112,7 +123,7 @@ also accepted in a mounted `config.yml` (see
 ### Local Dev Stack
 
 A single command brings up a stock OpenCTI instance, its dependencies, and the
-connector wired together. Pinned to OpenCTI **7.260604.0**.
+connector wired together. Pinned to OpenCTI **7.261215.0**.
 
 #### 1. Create your `.env` from the template
 
@@ -202,7 +213,7 @@ check the
 **[releases page](https://github.com/whisper-sec/whisper-opencti/releases)**
 for available tags and pick one:
 
-- The entry tagged **Latest** is the current stable release (e.g. `v1.0.0`).
+- The entry tagged **Latest** is the current stable release (e.g. `v1.1.0`).
 - Entries tagged **Pre-release** are release candidates (e.g. `v1.0.0-rc1`).
 
 Edit `WHISPER_CONNECTOR_VERSION` to that tag, then re-run `make qa-up`.
@@ -238,34 +249,59 @@ make qa-clean      # stop and remove volumes (fresh state next time)
 
 For an OpenCTI instance you already operate:
 
-#### 1. Pull the image
+#### 1. Choose the image
 
-Images are published to GitHub Container Registry (GHCR) on every tagged
-release. The package is **private** to the `whisper-sec` org, so you need a
-GitHub personal access token with the `read:packages` scope and `docker
-login`:
+**The public image** needs no login. Use the tag that matches your OpenCTI
+version:
+
+```bash
+docker pull opencti/connector-whisper:7.261215.0
+```
+
+**The image from this repository** is private to the `whisper-sec` org. It
+needs a GitHub personal access token with the `read:packages` scope:
 
 ```bash
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <your-github-username> --password-stdin
-docker pull ghcr.io/whisper-sec/whisper-opencti:v1.0.0
+docker pull ghcr.io/whisper-sec/whisper-opencti:<version>
 ```
-
-Available tags (see the
-[releases page](https://github.com/whisper-sec/whisper-opencti/releases) for
-the full list):
 
 | Tag | Use when |
 | --- | --- |
-| `vMAJOR.MINOR.PATCH` (e.g. `v1.0.0`) | Production - pin to a specific release. The entry tagged **Latest** on the releases page. |
-| `vMAJOR.MINOR.PATCH-rcN` | Pre-release / release candidate. Entries tagged **Pre-release**. |
-| `latest` | Whatever was most recently tagged as a stable release. Only if you accept automatic updates on `docker pull`. |
+| `vMAJOR.MINOR.PATCH` | Production - pin to a specific release. The entry tagged **Latest** on the [releases page](https://github.com/whisper-sec/whisper-opencti/releases). |
+| `vMAJOR.MINOR.PATCH-rcN` | Release candidate. Entries tagged **Pre-release**. |
+| `latest` | The most recent stable release. Only if you accept automatic updates on `docker pull`. |
 
 To confirm what's running:
 
 ```bash
-docker inspect ghcr.io/whisper-sec/whisper-opencti:v1.0.0 \
+docker inspect ghcr.io/whisper-sec/whisper-opencti:<version> \
   | jq -r '.[0].Config.Labels."org.opencontainers.image.version"'
 ```
+
+##### Verify the signature and SBOM
+
+Releases after v1.1.0 are signed with [cosign](https://docs.sigstore.dev/)
+and carry a signed CycloneDX SBOM. There is no key to fetch: the certificate
+proves the image was built by this repository's release workflow.
+
+```bash
+IMAGE=ghcr.io/whisper-sec/whisper-opencti:<version>
+WORKFLOW='^https://github.com/whisper-sec/whisper-opencti/\.github/workflows/release\.yml@refs/tags/v'
+
+cosign verify "$IMAGE" \
+  --certificate-identity-regexp "$WORKFLOW" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+cosign verify-attestation "$IMAGE" --type cyclonedx \
+  --certificate-identity-regexp "$WORKFLOW" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  | jq -r '.payload | @base64d | fromjson | .predicate' > sbom.cdx.json
+```
+
+The same SBOM is attached to each GitHub release as `sbom.cdx.json`.
+
+##### Build from source
 
 If you need to build from source instead (customising the image, debugging),
 the Dockerfile accepts a `VERSION` build arg that's baked into the
@@ -278,7 +314,7 @@ docker build --build-arg VERSION=0.1.0-custom -t whisper-opencti:custom .
 #### 2. Drop the connector service into your existing compose
 
 Paste the [`docker-compose.yml`](./docker-compose.yml) snippet into your
-existing OpenCTI compose, update `image:` to the GHCR tag you just pulled,
+existing OpenCTI compose, update `image:` to the image and tag you chose,
 and set the env vars per the [Configuration](#configuration) section above.
 The connector container needs network access to your OpenCTI platform
 service (default port 8080) and outbound HTTPS to Whisper.
