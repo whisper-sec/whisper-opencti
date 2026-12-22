@@ -31,7 +31,7 @@ whisper-opencti` and `X-Whisper-Client-Version: <version>`.
 | --- | --- | --- | --- |
 | `CONNECTOR_ID` | Yes | – | A UUIDv4 unique to this instance. Generate once with `uuidgen` and keep it stable across restarts. |
 | `CONNECTOR_NAME` | No | `Whisper` | Display name in the OpenCTI UI. |
-| `CONNECTOR_TYPE` | No | `INTERNAL_ENRICHMENT` | Leave as is. The connector only works as an internal enrichment connector. |
+| `CONNECTOR_TYPE` | No | `INTERNAL_ENRICHMENT` | Leave as is. The [Brand Protection import](./brand-protection.md) has its own entry point and sets its own type. |
 | `CONNECTOR_SCOPE` | No | `IPv4-Addr,IPv6-Addr,Domain-Name,Autonomous-System` | Entity types the connector responds to. Adding unsupported types (for example `Url`) doesn't break anything; those enrichments just return a "not supported" status. |
 | `CONNECTOR_AUTO` | No | `false` | If `true`, OpenCTI enriches every new in-scope observable automatically. See the caution below before enabling. |
 | `CONNECTOR_LOG_LEVEL` | No | `error` | One of `debug`, `info`, `warning`, `error`. `info` is a good operational default; it includes rate-limit events. |

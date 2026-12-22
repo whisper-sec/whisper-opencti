@@ -25,6 +25,9 @@ mean five tools happens in the Knowledge tab.
 - STIX Indicators for IPs and domains whose Whisper verdict is evidenced
   as malicious and at or above a level you set, and Intrusion Sets for the
   threat actors the graph names.
+- A scheduled import of the lookalike domains Whisper Brand Protection finds
+  for your brands, as a [second connector](./brand-protection.md) from the
+  same image.
 - Network context for IPs: the announcing ASN, the announced prefix, and
   BGP flags such as anycast and MOAS.
 - Quota awareness. The connector reads your key's quota first, skips the

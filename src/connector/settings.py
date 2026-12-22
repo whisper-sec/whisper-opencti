@@ -11,17 +11,25 @@ The SDK loads values from environment variables and an optional ``config.yml``
 by ``OpenCTIConnectorHelper``.
 """
 
+from datetime import timedelta
 from typing import Annotated, Literal
 
 from connectors_sdk import (
     BaseConfigModel,
     BaseConnectorSettings,
+    BaseExternalImportConnectorConfig,
+    BaseExternalImportConnectorSettings,
     BaseInternalEnrichmentConnectorConfig,
     ListFromString,
 )
 from pydantic import BeforeValidator, ConfigDict, Field, SecretStr
 
-__all__ = ["ConnectorSettings", "WhisperConfig"]
+__all__ = [
+    "BrandFeedConfig",
+    "BrandFeedSettings",
+    "ConnectorSettings",
+    "WhisperConfig",
+]
 
 _DEFAULT_SCOPE = ["IPv4-Addr", "IPv6-Addr", "Domain-Name", "Autonomous-System"]
 
@@ -87,3 +95,60 @@ class ConnectorSettings(BaseConnectorSettings):
 
     connector: _WhisperConnectorConfig = Field(default_factory=_WhisperConnectorConfig)
     whisper: WhisperConfig = Field(default_factory=WhisperConfig)
+
+
+# --- Brand Protection feed import (src/feed_main.py) -------------------------
+
+
+class _BrandFeedConnectorConfig(BaseExternalImportConnectorConfig):
+    """``connector:`` block of the feed import."""
+
+    name: str = Field(
+        default="Whisper Brand Protection", description="Connector display name."
+    )
+    scope: ListFromString = Field(
+        default=["indicator"], description="Object types this connector imports."
+    )
+    duration_period: timedelta = Field(
+        default=timedelta(hours=6),
+        description="Time between two imports, as an ISO 8601 duration.",
+    )
+
+
+class BrandFeedConfig(BaseConfigModel):
+    """``whisper:`` block of the feed import."""
+
+    api_key: _ApiKey = Field(
+        description="Whisper API key, sent in the X-API-Key header. Never logged.",
+        examples=["whisper-0123456789abcdef0123456789abcdef"],
+    )
+    brand_api_url: str = Field(
+        default="https://console.whisper.security/api/watchdog/v1",
+        description="Base URL of the Whisper Brand Protection API.",
+    )
+    brands: ListFromString = Field(
+        default=[],
+        description=(
+            "Brand domains to import, separated by commas. Empty imports every "
+            "brand the API key can read."
+        ),
+        examples=["example.com,example.org"],
+    )
+    brand_min_severity: Literal["medium", "high"] = Field(
+        default="medium",
+        description=(
+            "Lowest severity to import. The feed itself holds indicators from "
+            "medium upwards."
+        ),
+    )
+
+
+class BrandFeedSettings(BaseExternalImportConnectorSettings):
+    """Top-level settings of the feed import."""
+
+    model_config = _HIDE_INPUT
+
+    connector: _BrandFeedConnectorConfig = Field(
+        default_factory=_BrandFeedConnectorConfig
+    )
+    whisper: BrandFeedConfig = Field(default_factory=BrandFeedConfig)

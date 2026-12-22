@@ -17,7 +17,7 @@ How `whisper-opencti` is structured and why. For a new engineer or a reviewer of
 ## System Overview
 <!-- source: __metadata__/connector_manifest.json, pyproject.toml, src/main.py, src/connector/settings.py, Dockerfile; verified: read; date: 2026-12-22 -->
 
-`whisper-opencti` is an **OpenCTI internal-enrichment connector**: one long-lived Python 3.11+ process (shipped as a `python:3.12-alpine` container) that runs next to an OpenCTI platform. It is not a library or a plugin. An analyst clicks **Enrich → Whisper** on an observable, or a playbook calls it. The connector takes the job off a RabbitMQ queue, asks the Whisper graph API for what it knows over HTTPS with Cypher, maps the answer to STIX 2.1, and sends a bundle back to OpenCTI.
+`whisper-opencti` is an **OpenCTI internal-enrichment connector**: one long-lived Python 3.11+ process (shipped as a `python:3.12-alpine` container) that runs next to an OpenCTI platform. It is not a library or a plugin. The same image holds a second, optional connector: the Brand Protection feed import (external import, started with `python -m src.feed_main`, see [Brand Protection Feed Import](#brand-protection-feed-import)). The rest of this document is about enrichment. An analyst clicks **Enrich → Whisper** on an observable, or a playbook calls it. The connector takes the job off a RabbitMQ queue, asks the Whisper graph API for what it knows over HTTPS with Cypher, maps the answer to STIX 2.1, and sends a bundle back to OpenCTI.
 
 ```
    ┌──────────────────┐   enrichment job /    ┌──────────────────┐
@@ -48,6 +48,9 @@ Two compose flavours sit on [`docker-compose.base.yml`](../docker-compose.base.y
 | Module | Responsibility | Entry points |
 |---|---|---|
 | [`src/main.py`](../src/main.py) | Process entry. Builds `ConnectorSettings` and `OpenCTIConnectorHelper` (retrying while OpenCTI boots), runs `WhisperConnector`. Any startup failure exits `1`. | `python -m src.main` (Dockerfile `ENTRYPOINT`) |
+| [`src/feed_main.py`](../src/feed_main.py) | Process entry of the feed import. Builds `BrandFeedSettings` and runs the SDK's `ExternalImportConnector` with `BrandFeedProcessor`. | `python -m src.feed_main` |
+| [`startup.py`](../src/connector/startup.py) | `when_reachable`: retries an action while OpenCTI boots. Both entry points use it. | `when_reachable` |
+| [`brand_feed.py`](../src/connector/brand_feed.py) | The feed import: reads the Brand Protection API, selects by severity, adds score and labels, revokes what the feed dropped, reports failed brands. | `BrandFeedProcessor`, `BrandFeedClient`, `select_objects` |
 | [`connector.py`](../src/connector/connector.py) | The OpenCTI side only: the callback, the TLP and scope guards, the playbook bundle (`_merge`, `_nothing_added`), bundle send, status line. | `WhisperConnector._process_message` |
 | [`enrichment.py`](../src/connector/enrichment.py) | Collects what the graph knows about one seed, per entity type, in order of importance. Returns an `Enrichment` (nodes, edges, extra STIX objects). | `enrich`, `Enrichment` |
 | [`lookups.py`](../src/connector/lookups.py) | `LookupRun`: runs the lookups of one enrichment inside the key's quota. Reads the quota first, skips or stops when it runs short, records what failed or is not in the plan, writes the status suffix. | `LookupRun` |
@@ -57,7 +60,7 @@ Two compose flavours sit on [`docker-compose.base.yml`](../docker-compose.base.y
 | [`notes.py`](../src/connector/notes.py) | Renders the text of every Note. Folds third-party values onto one line and caps them. Pure. | `threat_evidence`, `catalog_assessment`, `domain_profile`, `network_context`, ... |
 | [`converter_to_stix.py`](../src/connector/converter_to_stix.py) | Nodes and edges to a `stix2.Bundle`. Also builds Notes, Indicators and Intrusion Sets. Deterministic IDs through `pycti.*.generate_id`. | `build_bundle`, `build_note`, `build_indicator`, `build_attribution`, `is_flagged` |
 | [`whisper_client.py`](../src/connector/whisper_client.py) | The only network I/O against Whisper. Retry policy, `X-API-Key` auth, quota read, HTTP-to-exception mapping. | `WhisperClient.execute_cypher`, `WhisperClient.get_quota`, `Quota`, `CypherResult` |
-| [`settings.py`](../src/connector/settings.py) | Typed config on connectors-sdk `BaseConnectorSettings`: `opencti:`, `connector:`, `whisper:` blocks. | `ConnectorSettings`, `WhisperConfig` |
+| [`settings.py`](../src/connector/settings.py) | Typed config on connectors-sdk `BaseConnectorSettings`: `opencti:`, `connector:`, `whisper:` blocks. | `ConnectorSettings`, `WhisperConfig`, `BrandFeedSettings` |
 | [`exceptions.py`](../src/connector/exceptions.py) | The error taxonomy (below). | exception classes |
 | [`iana_registrars.py`](../src/connector/iana_registrars.py) | **Generated** table of IANA registrar IDs to names, so `iana:<id>` registrars become readable Identities. See Generated Artifacts. | `resolve_registrar_name` |
 | [`shared/pylint_plugins/check_stix_plugin/`](../shared/pylint_plugins/check_stix_plugin/) | Vendored upstream pylint plugin that fails the build on a non-deterministic STIX ID. Lint-time only. | `make lint` |
@@ -125,6 +128,16 @@ OpenCTI worker ── v7 payload ──▶ pycti listener ──▶ WhisperConne
 **Bundle.** `build_bundle` maps nodes, then edges, then appends the extra objects, keeps the first object for each STIX ID (names that differ only in case, such as a registrar spelled two ways, are one object and the first relationship wins) and puts the `Whisper` author `Identity` first. The status line is `Enriched <value> with N STIX objects`, and N includes the author. A result with no edges and no extra objects reads `No Whisper data for <value>`. Both lines can carry the suffix from `LookupRun`.
 
 **Playbooks.** A playbook step only sees what the connector sends, so the received bundle always goes on. With Whisper data, `_merge` puts the received objects first and the received version of an object wins over Whisper's (the seed, for example), which fills in what it lacks. With no data, a TLP refusal or a missing value, `_nothing_added` sends the received bundle back unchanged on a playbook hop, and nothing on a real-time click.
+
+## Brand Protection Feed Import
+<!-- source: src/feed_main.py, src/connector/brand_feed.py; verified: read, end to end in OpenCTI 7.261215.0; date: 2026-12-23 -->
+
+A separate process from the same image. The connectors-sdk's `ExternalImportConnector` provides the schedule, the state and the work items. `BrandFeedProcessor` provides `collect` (read each brand's STIX bundle) and `transform` (select, score, label).
+
+- **Why a second entry point**: the upstream linter requires the connector type to be fixed in code, and enrichment and external import are different types. Both need their own `CONNECTOR_ID`.
+- **Revoking needs a patch**: OpenCTI ignores `revoked` on a re-imported Indicator whose score did not change. The import therefore sends `opencti_operation: patch` objects in the same bundle.
+- **Finding what an earlier run imported**: by the brand's label, looked up through the OpenCTI API. The label `whisper-status:closed` tells an Indicator this import revoked from one an analyst revoked.
+- **Failures**: the SDK opens a work item only when it sends something, so the processor opens a failed one itself for a brand it could not read.
 
 ## Layer & Boundary Rules
 <!-- source: import statements in src/connector/*.py, shared/pylint_plugins/; verified: read imports; date: 2026-12-22 -->
