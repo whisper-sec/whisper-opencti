@@ -850,6 +850,7 @@ curl -fsSL "https://raw.githubusercontent.com/OpenCTI-Platform/connectors/<commi
 3. Merge with a **merge commit**, so `main` and `develop` keep a shared history. This publishes the release: `auto-tag.yml` pushes the tag and `release.yml` runs.
 4. Check the Release run is green, then replace the generated notes with a user-facing changelog: `gh release edit vX.Y.Z --notes-file notes.md`.
 5. Verify the image: `make qa-up` with `WHISPER_CONNECTOR_VERSION=vX.Y.Z`.
+6. Open a PR from `main` back into `develop` and merge it with a merge commit. The version bump exists only on `main` until then, and the next release PR would conflict on it.
 
 ### Prerelease
 
