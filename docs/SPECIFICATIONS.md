@@ -5,7 +5,7 @@ Behaviour spec: **Feature → Specification → Behaviour details**. Each Specif
 ## Index
 
 - [Connector Registration & Message Dispatch](#feature-connector-registration--message-dispatch) - the v7 callback, scope and AS value
-- [TLP Marking Enforcement](#feature-tlp-marking-enforcement) - refuse to enrich above `whisper.max_tlp`
+- [TLP Marking Enforcement](#feature-tlp-marking-enforcement) - refuse to enrich above `connector.max_tlp`
 - [Playbooks](#feature-playbooks) - the received bundle is always sent on
 - [Lookups, Quota & Status Line](#feature-lookups-quota--status-line) - requests per seed, quota rules, what the status line says
 - [Domain-Name Enrichment](#feature-domain-name-enrichment) - facts, pivots, web links, lookalikes
@@ -50,17 +50,17 @@ Behaviour spec: **Feature → Specification → Behaviour details**. Each Specif
 ---
 
 ## Feature: TLP Marking Enforcement
-<!-- source: src/connector/connector.py (_extract_and_check_markings), src/connector/settings.py; verified: read; tests/test_connector.py, tests/test_settings.py; date: 2026-12-22 -->
+<!-- source: src/connector/connector.py (_extract_and_check_markings), src/connector/settings.py; verified: read; tests/test_connector.py, tests/test_settings.py; date: 2026-12-23 -->
 
-### Specification: Refuse Enrichment Above `whisper.max_tlp`
+### Specification: Refuse Enrichment Above `connector.max_tlp`
 
 - **Trigger**: every `_process_message`, before the scope check.
 - **Third parties**: none. The gate exists so a value above the ceiling never reaches the Whisper API, because the connector's key could otherwise leak intel to a less-trusted Whisper account.
 
 **Behaviour details**
 
-- **Pass**: each `objectMarking` entry with `definition_type == "TLP"` is checked with `OpenCTIConnectorHelper.check_max_tlp`. Non-TLP markings are ignored. The default ceiling is `TLP:AMBER+STRICT` (`WHISPER_MAX_TLP`).
-- **Refuse**: a marking above the ceiling raises `WhisperTlpError`. `_process_message` logs a warning and returns the message as the status (`observable TLP marking 'TLP:RED' exceeds whisper.max_tlp='TLP:AMBER+STRICT'`). No Whisper request is made and no bundle is sent.
+- **Pass**: each `objectMarking` entry with `definition_type == "TLP"` is checked with the SDK's `InternalEnrichmentConnector.is_entity_tlp_allowed`. Non-TLP markings are ignored. The default ceiling is `TLP:AMBER+STRICT` (`CONNECTOR_MAX_TLP`). A custom TLP marking is refused, because it cannot be compared.
+- **Refuse**: a marking above the ceiling raises `WhisperTlpError`. `_process_message` logs a warning and returns the message as the status (`observable TLP marking 'TLP:RED' exceeds connector.max_tlp=amber+strict`). No Whisper request is made and no bundle is sent.
 
 ---
 
@@ -375,7 +375,7 @@ A level the graph does not give prints no line in any of these notes.
 ---
 
 ## Feature: Connector Configuration
-<!-- source: src/connector/settings.py; verified: read; tests/test_settings.py; date: 2026-12-22 -->
+<!-- source: src/connector/settings.py; verified: read; tests/test_settings.py; date: 2026-12-23 -->
 
 ### Specification: `opencti:`, `connector:`, `whisper:` Blocks
 
@@ -383,10 +383,9 @@ A level the graph does not give prints no line in any of these notes.
 
 **Behaviour details**
 
-- **Whisper block**: `api_url` and `api_key` (`SecretStr`) are required. Spaces and newlines around the key are ignored. `max_tlp` defaults to `TLP:AMBER+STRICT` and is a plain string. `indicator_min_level` is one of `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, `OFF`, default `MEDIUM`, and any other value fails validation.
-- **Connector block**: `scope` defaults to `IPv4-Addr,IPv6-Addr,Domain-Name,Autonomous-System`. `type` is pinned to `INTERNAL_ENRICHMENT` by the SDK.
+- **Whisper block**: `api_url` and `api_key` (`SecretStr`) are required. Spaces and newlines around the key are ignored. `max_tlp` is deprecated: the SDK moves it to `connector.max_tlp` with a warning, or ignores it when that is set as well. `indicator_min_level` is one of `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, `OFF`, default `MEDIUM`, and any other value fails validation.
+- **Connector block**: `scope` defaults to `IPv4-Addr,IPv6-Addr,Domain-Name,Autonomous-System`. `max_tlp` defaults to `TLP:AMBER+STRICT`, and any value that is not a TLP level fails validation. `type` is pinned to `INTERNAL_ENRICHMENT` by the SDK.
 - **Missing required value**: `pydantic.ValidationError` at construction. The error does not print the rejected input, so keys and tokens stay out of the log. `main()` prints the traceback and exits `1`.
-- **Open**: a mistyped `max_tlp` (`TLP:AMBRE`) is not caught at startup. It surfaces in `check_max_tlp` at enrichment time. What that function does with an unknown string is in `pycti` and is unverified here.
 
 ---
 
@@ -428,6 +427,5 @@ A level the graph does not give prints no line in any of these notes.
 
 ## Open Questions
 
-1. **`max_tlp` validation.** See Connector Configuration. The behaviour of `check_max_tlp` on an unknown marking is in `pycti`.
-2. **`ALLOWED_RELATIONSHIPS` headroom.** Six allowed types are never emitted. Unverified whether that is forward provision or dead configuration.
-3. **Custom relationship types.** Rejected by OpenCTI 7.261215.0 in a test (see the decision log in [architecture.md](architecture.md)). Recheck on a platform upgrade.
+1. **`ALLOWED_RELATIONSHIPS` headroom.** Six allowed types are never emitted. Unverified whether that is forward provision or dead configuration.
+2. **Custom relationship types.** Rejected by OpenCTI 7.261215.0 in a test (see the decision log in [architecture.md](architecture.md)). Recheck on a platform upgrade.

@@ -318,6 +318,7 @@ docker build --no-cache -t whisper-opencti:test .  # Fresh build
 | Code | Pattern | Reason |
 |---|---|---|
 | `VC202` | `"container_image": "ghcr.io/whisper-sec/whisper-opencti"` vs expected `"opencti/connector-whisper"` | This repo publishes its own image; the upstream image name only applies once the connector is merged and released upstream |
+| `VC304`, `VC320` | `check_max_tlp` is not called | The TLP is checked with the SDK's `is_entity_tlp_allowed()`, which calls it. The linter only looks for a direct call and reports the same for the copy on upstream `master` |
 
 **If it fails**: read the job summary / `::error` annotations for the specific `VCxxx` code and fix the underlying issue (usually in `src/`, `__metadata__/connector_manifest.json`, or `docker-compose.yml`). If it's a *new*, intentional deviation from upstream convention (not one of the two already documented above), add an entry to `.github/vclint-allowlist.txt` with a `# reason:` comment rather than letting the job go red without explanation.
 

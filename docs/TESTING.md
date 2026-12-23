@@ -92,7 +92,7 @@ All shared fixtures live in [conftest.py](../tests/conftest.py):
 - `helper` - a `MagicMock` standing in for `OpenCTIConnectorHelper`, with `stix2_create_bundle` wired to actually serialize the objects it's given, so a test can `json.loads` the call args and inspect the real bundle shape.
 - `graph` - a `FakeGraph` that answers each graph lookup separately, so a test can give one lookup an answer or an error and leave the others alone.
 - `client` - the `WhisperClient` mock behind `graph`, the injection seam `WhisperConnector(client=...)` accepts.
-- `make_config` - a factory returning real `ConnectorSettings` instances, built through a `StubConnectorSettings` subclass that overrides SDK config loading. Tests get real Pydantic validation without touching env vars or `config.yml`. Call `make_config(max_tlp="TLP:AMBER")` etc. to override the `whisper:` block.
+- `make_config` - a factory returning real `ConnectorSettings` instances, built through a `StubConnectorSettings` subclass that overrides SDK config loading. Tests get real Pydantic validation without touching env vars or `config.yml`. Keyword arguments override the `whisper:` block, and `make_config(connector_overrides={"max_tlp": "TLP:AMBER"})` the `connector:` block.
 - `config` - convenience alias for `make_config()` with no overrides.
 - `connector` - a fully wired `WhisperConnector(helper, config, client)` for end-to-end callback tests.
 - `_v7_payload(...)` - a module-level helper (not a fixture) that builds the v7 `_process_message` callback dict, so every test constructs the same shape instead of hand-rolling it.

@@ -102,7 +102,7 @@ Single source of truth: **`.env.example`** (committed, working dev defaults for 
 | `WHISPER_API_URL` | Base URL of the Whisper graph API | Yes (default `https://graph.whisper.security`) | `.env.example` |
 | `WHISPER_INDICATOR_MIN_LEVEL` | Lowest Whisper verdict level that also creates an Indicator: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` or `OFF` | No (default `MEDIUM`) | Commented out in `.env.example`. The dev and QA compose files carry a commented line that reads it; uncomment that line to use it. |
 
-Additional connector-only variables exist (`CONNECTOR_TYPE`, `CONNECTOR_NAME`, `CONNECTOR_SCOPE`, `CONNECTOR_AUTO`, `CONNECTOR_LOG_LEVEL`, `WHISPER_MAX_TLP`) but are **hardcoded in `docker-compose.dev.yml`/`docker-compose.qa.yml`** rather than sourced from `.env` — see those files or `README.md`'s Configuration tables if you need to override one for a manual (non-compose) deployment.
+Additional connector-only variables exist (`CONNECTOR_TYPE`, `CONNECTOR_NAME`, `CONNECTOR_SCOPE`, `CONNECTOR_AUTO`, `CONNECTOR_LOG_LEVEL`, `CONNECTOR_MAX_TLP`) but are **hardcoded in `docker-compose.dev.yml`/`docker-compose.qa.yml`** rather than sourced from `.env` — see those files or `README.md`'s Configuration tables if you need to override one for a manual (non-compose) deployment.
 
 No CI workflow reads any of the above — they are strictly local/QA-stack concerns (see `docs/ci-cd-guide.md` → Secrets & Env). Never commit `.env` or `config.yml` (both gitignored) — only `.env.example` / `config.yml.sample`, which carry placeholder values only.
 

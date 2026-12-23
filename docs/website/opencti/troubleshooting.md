@@ -43,7 +43,7 @@ The connector writes a status message on every job:
 | `... stopped early: <reason>; not run: a, b; failed: c` | The run stopped (a spent quota, a rejected key, or two outages in a row). The lookups after the stop are under `not run`, those that tried and failed under `failed`. | Check the connector log for the error. |
 | `... failed: ...` | Those lookups did not answer, or the server said it could not look | Check the connector log for the error. An empty answer with an `-unavailable`, `-not-ready`, `-not-hosted` or `-unattached` advisory is a failure, not "no data". |
 | `entity type '...' not supported` | The observable type isn't an enrichment seed | Only IPs, domains, and AS numbers can be enriched. Remove other types from `CONNECTOR_SCOPE` to stop the noise. |
-| A TLP message naming the marking and your ceiling | The observable's TLP marking is above `WHISPER_MAX_TLP` | Working as intended. Raise the ceiling in [Configuration](./configuration.md) only if your sharing rules allow it. |
+| A TLP message naming the marking and your ceiling | The observable's TLP marking is above `CONNECTOR_MAX_TLP` | Working as intended. Raise the ceiling in [Configuration](./configuration.md) only if your sharing rules allow it. |
 
 ## Quota errors
 

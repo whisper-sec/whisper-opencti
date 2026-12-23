@@ -80,7 +80,7 @@ Exception
 │   │   └── WhisperQuotaError     quota spent, or a 429 with a Retry-After above 60 s
 │   └── WhisperQueryError         other 4xx, bad body, or an empty answer with an advisory saying the server could not look
 ├── StixMappingError              a node or edge cannot become STIX
-└── WhisperTlpError               marking above whisper.max_tlp; reported as the status, no Whisper call
+└── WhisperTlpError               marking above connector.max_tlp; reported as the status, no Whisper call
 ```
 
 A raised exception marks the OpenCTI work item as failed. A returned string marks it succeeded with a message. That is why each branch returns a precise sentence.
@@ -102,7 +102,7 @@ OpenCTI worker ── v7 payload ──▶ pycti listener ──▶ WhisperConne
   _ship                     build_bundle ─▶ send_stix2_bundle ─▶ status line
 ```
 
-**Guards.** `_extract_and_check_markings` checks every TLP marking with `OpenCTIConnectorHelper.check_max_tlp`. `_is_entity_in_scope` checks the type against `queries.supported_entity_types`. For an out-of-scope type, a real-time request (`event_type` set) gets a "not supported" message. A playbook hop gets `data["stix_objects"]` back unchanged, which `playbook_compatible=True` requires.
+**Guards.** `_extract_and_check_markings` checks every TLP marking against `connector.max_tlp` with the SDK's `InternalEnrichmentConnector.is_entity_tlp_allowed`. `_is_entity_in_scope` checks the type against `queries.supported_entity_types`. For an out-of-scope type, a real-time request (`event_type` set) gets a "not supported" message. A playbook hop gets `data["stix_objects"]` back unchanged, which `playbook_compatible=True` requires.
 
 **Seed value.** An AS seed is looked up as `AS<number>` from the observable's `number`, because OpenCTI shows the AS by name. `queries.graph_name` writes a hostname lowercase and, when it is not ASCII, encoded with `idna` (`münchen.de` becomes `xn--mnchen-3ya.de`), and compresses IPv6 addresses. The seed node keeps OpenCTI's own spelling so its STIX ID matches the observable.
 
@@ -201,6 +201,7 @@ Newest first. Each entry records the decision, the reason, and what was rejected
 - **2026-12 - Threat actors become Intrusion Sets, techniques stay in the Note.** The Intrusion Set ID matches the one the MITRE ATT&CK connector makes, so the link joins the existing actor. Rejected: creating actors the graph names without that match.
 - **2026-12 - Keep `related-to` with a description.** Tested against OpenCTI 7.261215.0: a custom `nameserver-for` type, the same with an extension definition, and `x-whisper-nameserver-for` were all rejected ("Only stix-core-relationship can be created through this method"). Rejected: custom relationship types.
 - **2026-12 - Notes update in place.** A Note's ID comes from the seed and the abstract. Rejected: an ID from the text, which added a second Note whenever a count moved.
+- **2026-12 - The TLP ceiling is the SDK's `CONNECTOR_MAX_TLP`.** The SDK added the setting to every enrichment connector, so a second one of our own was accepted next to it and only one was checked. `WHISPER_MAX_TLP` stays as a deprecated name that the SDK moves over. Rejected: reading both and taking the stricter, which differs from the copy in OpenCTI's repository.
 - **2026-12 - Weekly live smoke test.** Unit tests mock the API, so a renamed response key or a removed procedure shows up first in `integration.yml`. It uses a key of its own and only checks that response keys and values are present. Rejected: running it on every pull request (it spends quota and needs a secret).
 - **2026-07 - Config on connectors-sdk `BaseConnectorSettings`.** Per upstream review, instead of a hand-rolled pydantic-settings model. `api_key` is a `SecretStr`.
 - **2026-07 (issue #65) - pycti v7 callback contract.** `_process_message` receives the entity and bundle directly. Added the TLP and scope guards and `playbook_compatible=True` pass-through. Rejected: the read-then-enrich shape.

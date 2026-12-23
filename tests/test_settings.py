@@ -9,7 +9,8 @@ OpenCTI-Platform/connectors#6708). These tests pin down the guarantees the
    ``ValidationError`` when either is missing.
 2. ``api_key`` is a ``SecretStr`` - masked in ``repr``, readable via
    ``get_secret_value()``.
-3. ``max_tlp`` defaults to ``TLP:AMBER+STRICT``.
+3. ``connector.max_tlp`` defaults to ``TLP:AMBER+STRICT``, and the deprecated
+   ``whisper.max_tlp`` is moved to it.
 4. ``ConnectorSettings`` exposes the ``whisper:`` block and produces a valid
    helper-config dict (``opencti`` / ``connector`` keys) for pycti.
 """
@@ -18,6 +19,7 @@ import traceback
 
 import pytest
 from connectors_sdk import ConfigValidationError
+from connectors_sdk.models.enums import TLPLevel
 from pydantic import SecretStr, ValidationError
 
 from src.connector.settings import BrandFeedSettings, ConnectorSettings, WhisperConfig
@@ -30,9 +32,6 @@ def test_whisper_config_construction_succeeds_with_required_fields():
     w = WhisperConfig(api_url="https://api.whisper.test", api_key="k")
     assert w.api_url == "https://api.whisper.test"
     assert w.api_key.get_secret_value() == "k"
-    # Default TLP ceiling: AMBER+STRICT - strict-by-default keeps customer
-    # intel out of the Whisper API unless the operator opts in.
-    assert w.max_tlp == "TLP:AMBER+STRICT"
 
 
 def test_whisper_config_api_key_is_secret():
@@ -67,9 +66,9 @@ def test_whisper_config_fails_when_api_key_missing():
         "TLP:RED",
     ],
 )
-def test_whisper_config_accepts_every_canonical_tlp(tlp):
-    w = WhisperConfig(api_url="https://x", api_key="k", max_tlp=tlp)
-    assert w.max_tlp == tlp
+def test_connector_max_tlp_accepts_every_canonical_tlp(make_config, tlp):
+    settings = make_config(connector_overrides={"max_tlp": tlp})
+    assert settings.connector.max_tlp == TLPLevel(tlp)
 
 
 def test_whisper_config_indicator_level_defaults_and_validates():
@@ -90,7 +89,7 @@ def test_connector_settings_instantiates_from_valid_config():
     assert isinstance(settings, ConnectorSettings)
     assert settings.whisper.api_url == "https://api.whisper.test"
     assert settings.whisper.api_key.get_secret_value() == "test-key"
-    assert settings.whisper.max_tlp == "TLP:RED"
+    assert settings.connector.max_tlp == TLPLevel.RED
 
 
 def test_connector_settings_exposes_whisper_block(make_config):
@@ -98,7 +97,7 @@ def test_connector_settings_exposes_whisper_block(make_config):
     assert isinstance(settings, ConnectorSettings)
     assert settings.whisper.api_url == "https://api.whisper.test"
     assert settings.whisper.api_key.get_secret_value() == "test-key"
-    assert settings.whisper.max_tlp == "TLP:RED"
+    assert settings.connector.max_tlp == TLPLevel.RED
 
 
 def test_connector_settings_default_connector_scope_and_name(make_config):
@@ -114,9 +113,51 @@ def test_connector_settings_default_connector_scope_and_name(make_config):
     assert settings.connector.type == "INTERNAL_ENRICHMENT"
 
 
-def test_connector_settings_whisper_override(make_config):
-    settings = make_config(max_tlp="TLP:AMBER")
-    assert settings.whisper.max_tlp == "TLP:AMBER"
+@pytest.fixture
+def environment(monkeypatch):
+    """A complete configuration from environment variables only."""
+    for name in ("CONNECTOR_MAX_TLP", "WHISPER_MAX_TLP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENCTI_URL", "http://localhost:8080")
+    monkeypatch.setenv("OPENCTI_TOKEN", "token-value")
+    monkeypatch.setenv("CONNECTOR_ID", "11111111-1111-1111-1111-111111111111")
+    monkeypatch.setenv("WHISPER_API_URL", "https://api.whisper.test")
+    monkeypatch.setenv("WHISPER_API_KEY", "k")
+    return monkeypatch
+
+
+def test_max_tlp_defaults_to_amber_strict(environment):
+    # Strict by default: nothing marked TLP:RED reaches the Whisper API unless
+    # the operator opts in.
+    assert ConnectorSettings().connector.max_tlp == TLPLevel.AMBER_STRICT
+
+
+def test_connector_max_tlp_is_read_from_the_environment(environment):
+    environment.setenv("CONNECTOR_MAX_TLP", "TLP:GREEN")
+    assert ConnectorSettings().connector.max_tlp == TLPLevel.GREEN
+
+
+def test_deprecated_whisper_max_tlp_still_applies(environment):
+    environment.setenv("WHISPER_MAX_TLP", "TLP:GREEN")
+    with pytest.warns(UserWarning, match="Migrating to 'connector.max_tlp'"):
+        settings = ConnectorSettings()
+    assert settings.connector.max_tlp == TLPLevel.GREEN
+
+
+def test_connector_max_tlp_wins_over_the_deprecated_name(environment):
+    environment.setenv("CONNECTOR_MAX_TLP", "TLP:GREEN")
+    environment.setenv("WHISPER_MAX_TLP", "TLP:RED")
+    with pytest.warns(UserWarning, match="Using only 'connector.max_tlp'"):
+        settings = ConnectorSettings()
+    assert settings.connector.max_tlp == TLPLevel.GREEN
+
+
+@pytest.mark.parametrize("name", ["CONNECTOR_MAX_TLP", "WHISPER_MAX_TLP"])
+@pytest.mark.filterwarnings("ignore:Deprecated setting")
+def test_mistyped_max_tlp_stops_the_connector_at_startup(environment, name):
+    environment.setenv(name, "TLP:AMBRE")
+    with pytest.raises(ConfigValidationError):
+        ConnectorSettings()
 
 
 def test_to_helper_config_carries_opencti_and_connector_blocks(make_config):
