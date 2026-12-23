@@ -70,7 +70,7 @@ on enriched domains.
 | Observables (SCOs) | The seed plus every related IP, domain, AS, and email address Whisper returned |
 | Locations and identities (SDOs) | Countries, cities, registrant organizations, registrars |
 | Relationships | `resolves-to` for DNS records; `related-to` for everything else, with the original Whisper edge type (for example `NAMESERVER_FOR`, `ANNOUNCED_BY`) preserved in the relationship description |
-| Indicators | For an IP or domain whose verdict is evidenced as malicious and at or above `WHISPER_INDICATOR_MIN_LEVEL`: a pattern, a score, a `whisper:<level>` label, and a `based-on` relationship to the observable |
+| Indicators | For an IP or domain whose verdict is evidenced as malicious and at or above `WHISPER_INDICATOR_MIN_LEVEL`: a pattern, a score, the label `whisper:malicious-evidenced`, and a `based-on` relationship to the observable |
 | Intrusion Sets | One per threat actor the graph names, linked to the seed with `related-to` |
 | Notes | Threat intelligence evidence, domain and network profiles, network context, past DNS records, SPF policy, lookalike domains, catalog assessment, results that were capped, and DNS names OpenCTI cannot store, attached to the seed |
 

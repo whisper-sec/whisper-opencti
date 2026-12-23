@@ -57,7 +57,7 @@ out.
 | Time of the last scan | `valid_from`, from which OpenCTI counts the expiry |
 
 Later imports update the same objects. When a lookalike changes severity or
-status, its old label is removed. When the feed no longer reports one, because
+status, the next import removes its old label. When the feed no longer reports one, because
 someone dismissed it or its severity dropped, its Indicator is revoked and gets
 the label `whisper-status:closed`. If the feed reports it again, the Indicator
 is reactivated. An Indicator you revoke yourself stays revoked, unless its

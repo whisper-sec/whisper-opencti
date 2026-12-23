@@ -66,7 +66,7 @@ least `WHISPER_INDICATOR_MIN_LEVEL` (default `MEDIUM`), the bundle also holds:
   "name": "<domain>",
   "pattern": "[domain-name:value = '<domain>']",
   "pattern_type": "stix",
-  "labels": ["whisper:<level>"],
+  "labels": ["whisper:malicious-evidenced"],
   "valid_from": "<last listing time>",
   "description": "Whisper verdict <level>. ... First listed on <date>.",
   "x_opencti_score": 50
@@ -80,8 +80,8 @@ first listing would let a long-listed value arrive expired. The first listing
 date is in the description.
 
 A `based-on` relationship links the Indicator to the domain. Its ID comes from
-the pattern, so a re-enrichment updates it, and an outdated `whisper:<level>`
-label is removed. A later, lower verdict does not revoke the Indicator. It
+the pattern, so a re-enrichment updates it, and a changed level
+changes its score. A later, lower verdict does not revoke the Indicator. It
 expires through OpenCTI's own decay rules. Verdicts with the coverage `known-clean` or `ambiguous` never
 create one, whatever the level. The same rule applies to every IP or domain
 neighbour that carries a verdict. Set `WHISPER_INDICATOR_MIN_LEVEL=OFF` to

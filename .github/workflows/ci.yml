@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, develop]
 
+permissions:
+  contents: read
+
 jobs:
   format:
     name: Ensure Formatting (isort + black)
@@ -16,7 +19,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install formatting tools
-        run: pip install isort==7.0.0 black==26.3.1
+        run: pip install isort==9.0.2 black==26.12.0
       - name: Check isort
         run: isort --profile black --line-length 88 --check-only --diff .
       - name: Check black
@@ -31,7 +34,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install flake8
-        run: pip install "flake8>=7,<8"
+        run: pip install flake8==7.5.0
       - name: Run flake8
         run: flake8 --ignore=E,W .
 
@@ -48,7 +51,7 @@ jobs:
       - name: Install runtime + plugin deps
         run: |
           pip install -r src/requirements.txt
-          pip install pylint==3.3.1 astroid==3.3.5
+          pip install pylint==4.2.1 astroid==4.4.2
       - name: Run STIX ID pylint
         run: |
           cd shared/pylint_plugins/check_stix_plugin && \

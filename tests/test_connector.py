@@ -4,10 +4,10 @@ import json
 
 import pytest
 import stix2
-from pycti import Label
 
 from src.connector.connector import WhisperConnector
 from src.connector.exceptions import (
+    StixMappingError,
     WhisperAuthError,
     WhisperEntitlementError,
     WhisperQuotaError,
@@ -353,15 +353,13 @@ def test_flagged_seed_becomes_an_indicator(connector, helper, graph):
     # OpenCTI sets the confidence itself, from the connector user.
     assert "confidence" not in indicator
     assert indicator["x_opencti_score"] == 90
-    assert indicator["labels"] == ["whisper:critical"]
+    # An import only adds labels, so a level in the label would never go away.
+    assert indicator["labels"] == ["whisper:malicious-evidenced"]
+    # OpenCTI refuses an update that carries these to a normal connector account.
+    assert "opencti_upsert_operations" not in indicator
     # OpenCTI counts the expiry from valid_from, so it is the last listing.
     assert indicator["valid_from"].startswith("2026-08-26")
     assert "First listed on 2026-03-04" in indicator["description"]
-    # An import only adds labels, so the levels it no longer has are removed.
-    [operation] = indicator["opencti_upsert_operations"]
-    assert operation["operation"] == "remove"
-    assert Label.generate_id("whisper:high") in operation["value"]
-    assert Label.generate_id("whisper:critical") not in operation["value"]
     [seed] = [o for o in objects if o["type"] == "ipv4-addr"]
     links = [
         (o["source_ref"], o["target_ref"])
@@ -654,15 +652,18 @@ REPORT = {
 }
 
 
+PLAYBOOK_SEED = {
+    "type": "domain-name",
+    "id": stix2.DomainName(value=DOMAIN).id,
+    "value": DOMAIN,
+    "x_opencti_score": 80,
+    "object_marking_refs": ["marking-definition--1"],
+}
+
+
 def _playbook(connector, entity_type="Domain-Name", value=DOMAIN, **extra):
     """Run one playbook step whose bundle holds the seed and a report."""
-    seed = {
-        "type": "domain-name",
-        "id": stix2.DomainName(value=DOMAIN).id,
-        "value": DOMAIN,
-        "x_opencti_score": 80,
-        "object_marking_refs": ["marking-definition--1"],
-    }
+    seed = dict(PLAYBOOK_SEED)
     observable = {
         "id": "x",
         "entity_type": entity_type,
@@ -705,6 +706,59 @@ def test_playbook_goes_on_when_whisper_adds_nothing(
     seed, returned = _playbook(connector, **observable)
     assert status in returned
     assert _objects(helper) == [REPORT, seed]
+
+
+def _spend_quota(graph):
+    graph.quota = Quota(hourly_remaining=0, hourly_reset_at="2026-12-22T23:00:00Z")
+
+
+def _reject_key(graph):
+    graph.quota = WhisperAuthError("rejected the API key")
+
+
+def _break_graph(graph):
+    for lookup in ("seed", "outbound", "inbound"):
+        graph[lookup] = WhisperTransportError("HTTP 503")
+
+
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        (_spend_quota, WhisperQuotaError),
+        (_reject_key, WhisperAuthError),
+        (_break_graph, WhisperTransportError),
+    ],
+)
+def test_playbook_goes_on_when_whisper_fails(connector, helper, graph, failure, error):
+    # The work still ends in error, but the next step gets its bundle once.
+    failure(graph)
+    with pytest.raises(error):
+        _playbook(connector)
+    assert _objects(helper) == [REPORT, PLAYBOOK_SEED]
+
+
+def test_playbook_goes_on_when_the_answer_cannot_be_mapped(
+    connector, helper, graph, monkeypatch
+):
+    graph["outbound"] = [neighbour("RESOLVES_TO", "IPV4", "192.0.2.1")]
+
+    def unmappable(*_args, **_kwargs):
+        raise StixMappingError("no STIX type")
+
+    monkeypatch.setattr("src.connector.connector.build_bundle", unmappable)
+    with pytest.raises(StixMappingError):
+        _playbook(connector)
+    assert _objects(helper) == [REPORT, PLAYBOOK_SEED]
+
+
+def test_playbook_bundle_that_failed_to_send_is_not_sent_again(
+    connector, helper, graph
+):
+    graph["outbound"] = [neighbour("RESOLVES_TO", "IPV4", "192.0.2.1")]
+    helper.send_stix2_bundle.side_effect = RuntimeError("queue closed")
+    with pytest.raises(RuntimeError):
+        _playbook(connector)
+    helper.send_stix2_bundle.assert_called_once()
 
 
 def test_full_lookups_are_reported_for_addresses(connector, helper, graph):

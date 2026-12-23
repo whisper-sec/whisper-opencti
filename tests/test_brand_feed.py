@@ -177,48 +177,88 @@ def test_expiry_counts_from_the_last_scan(helper, client):
     assert objects[1]["valid_from"] == "2026-12-22T00:00:00Z"
 
 
-def test_labels_of_an_older_severity_and_status_are_removed(helper, client):
-    [objects] = _run(helper, client)
-    [indicator] = [o for o in objects if o.get("name") == "examp1e.com"]
-    removed = {v for op in indicator["opencti_upsert_operations"] for v in op["value"]}
-    for outdated in ("whisper-severity:medium", "whisper-status:closed"):
-        assert Label.generate_id(outdated) in removed
-    for current in indicator["labels"]:
-        assert Label.generate_id(current) not in removed
-
-
-def _in_opencti(name, *labels, brand="whisper-brand:example.com"):
-    labels = [brand, *labels]
+def _in_opencti(name, *labels, brand="whisper-brand:example.com", revoked=False):
     return {
         "standard_id": f"indicator--{name}",
         "pattern": f"[domain-name:value = '{name}']",
-        "objectLabel": [{"value": label} for label in labels],
+        "revoked": revoked,
+        "objectLabel": [{"id": f"id of {v}", "value": v} for v in (brand, *labels)],
     }
 
 
-def _stored(helper, active=(), closed=()):
-    def find(filters, **_):
-        [revoked] = [f for f in filters["filters"] if f["key"] == "revoked"]
-        return list(closed if revoked["values"] == ["true"] else active)
-
-    helper.api.indicator.list.side_effect = find
-
-
-def _patches(objects):
+def _patches(bundles):
     return {
         o["id"]: o["opencti_field_patch"]
+        for objects in bundles
         for o in objects
         if o.get("opencti_operation") == "patch"
     }
 
 
+def test_no_object_needs_the_bypass_right(helper, client):
+    # OpenCTI refuses an update that carries these to a normal connector account.
+    helper.api.indicator.list.return_value = [
+        _in_opencti("examp1e.com", "whisper-severity:medium")
+    ]
+    for objects in _run(helper, client):
+        assert not [o for o in objects if "opencti_upsert_operations" in o]
+
+
+def test_labels_of_an_older_severity_and_status_are_removed(helper, client):
+    helper.api.indicator.list.return_value = [
+        _in_opencti(
+            "examp1e.com",
+            "whisper-severity:medium",
+            "whisper-type:typosquat",
+            "whisper-status:watching",
+            "whisper-status:needs-review",
+            "added-by-an-analyst",
+        )
+    ]
+    assert _patches(_run(helper, client)) == {
+        "indicator--examp1e.com": [
+            {
+                "key": "objectLabel",
+                "operation": "remove",
+                "value": [
+                    "id of whisper-severity:medium",
+                    "id of whisper-status:watching",
+                ],
+            }
+        ]
+    }
+
+
+def test_changes_go_out_in_a_bundle_of_their_own(helper, client):
+    # Of two entries for one Indicator in a bundle, pycti sends only the last.
+    # Next to the patch, the import with the new score would be lost.
+    helper.api.indicator.list.return_value = [
+        _in_opencti("examp1e.com", "whisper-severity:medium")
+    ]
+    imported, changes = _run(helper, client)
+    assert any(o["id"] == "indicator--examp1e.com" for o in imported)
+    assert [o["id"] for o in changes] == ["indicator--examp1e.com"]
+
+
+def test_nothing_is_patched_when_nothing_changed(helper, client):
+    helper.api.indicator.list.return_value = [
+        _in_opencti(
+            "examp1e.com", "whisper-severity:high", "whisper-status:needs-review"
+        )
+    ]
+    assert len(_run(helper, client)) == 1
+
+
 def test_lookalike_the_feed_dropped_is_revoked(helper, client):
-    dismissed = _in_opencti("dismissed.com")
-    flagged = _in_opencti("flagged.com", "whisper:critical")
-    _stored(helper, active=[_in_opencti("examp1e.com"), dismissed, flagged])
-    [objects] = _run(helper, client)
-    # Still reported, or flagged by the enrichment connector: left alone.
-    assert _patches(objects) == {
+    helper.api.indicator.list.return_value = [
+        _in_opencti("examp1e.com"),
+        _in_opencti("dismissed.com"),
+        _in_opencti("already.com", "whisper-status:closed", revoked=True),
+        # Flagged by the enrichment connector, now and before version 1.2.2.
+        _in_opencti("flagged.com", "whisper:malicious-evidenced"),
+        _in_opencti("flagged.org", "whisper:critical"),
+    ]
+    assert _patches(_run(helper, client)) == {
         "indicator--dismissed.com": [
             {"key": "revoked", "value": [True]},
             {"key": "objectLabel", "operation": "add", "value": ["label-id"]},
@@ -228,44 +268,44 @@ def test_lookalike_the_feed_dropped_is_revoked(helper, client):
 
 def test_lookalike_that_comes_back_is_reactivated(helper, client):
     closed = "whisper-status:closed"
-    _stored(
-        helper,
-        closed=[_in_opencti("examp1e.com", closed), _in_opencti("other.com", closed)],
-    )
-    [objects] = _run(helper, client)
-    assert _patches(objects) == {
-        "indicator--examp1e.com": [{"key": "revoked", "value": [False]}]
+    helper.api.indicator.list.return_value = [
+        _in_opencti("examp1e.com", closed, revoked=True),
+        _in_opencti("other.com", closed, revoked=True),
+    ]
+    assert _patches(_run(helper, client)) == {
+        "indicator--examp1e.com": [
+            {"key": "revoked", "value": [False]},
+            {
+                "key": "objectLabel",
+                "operation": "remove",
+                "value": ["id of whisper-status:closed"],
+            },
+        ]
     }
 
 
-def test_stored_indicators_are_found_by_their_labels(helper, client):
+def test_stored_indicators_are_found_by_the_brand_label(helper, client):
     _run(helper, client)
-    active, closed = (
-        c.kwargs["filters"]["filters"] for c in helper.api.indicator.list.call_args_list
-    )
-    brand = {
-        "key": "objectLabel",
-        "values": [Label.generate_id("whisper-brand:example.com")],
-    }
-    closed_label = Label.generate_id("whisper-status:closed")
-    assert active == [{"key": "revoked", "values": ["false"]}, brand]
-    assert closed == [
-        {"key": "revoked", "values": ["true"]},
-        brand,
-        {"key": "objectLabel", "values": [closed_label]},
+    [call] = helper.api.indicator.list.call_args_list
+    assert call.kwargs["filters"]["filters"] == [
+        {
+            "key": "objectLabel",
+            "values": [Label.generate_id("whisper-brand:example.com")],
+        }
     ]
 
 
-def test_indicators_of_other_sources_are_never_touched(helper, client):
-    foreign = _in_opencti("foreign.com", brand="someone-elses-label")
-    revoked_by_analyst = _in_opencti("examp1e.com")
-    _stored(helper, active=[foreign], closed=[revoked_by_analyst])
-    [objects] = _run(helper, client)
-    assert _patches(objects) == {}
+def test_indicators_of_others_are_never_touched(helper, client):
+    helper.api.indicator.list.return_value = [
+        _in_opencti("foreign.com", brand="someone-elses-label"),
+        # Revoked by an analyst: it has no closed label.
+        _in_opencti("examp1e.com", revoked=True),
+    ]
+    assert _patches(_run(helper, client)) == {}
 
 
 def test_unreadable_feed_revokes_nothing(helper, client):
-    _stored(helper, active=[_in_opencti("examp1e.com")])
+    helper.api.indicator.list.return_value = [_in_opencti("examp1e.com")]
     client.get_objects.side_effect = WhisperTransportError("HTTP 503")
     assert _run(helper, client) == []
 

@@ -129,7 +129,7 @@ This repository does not auto-deploy to a running environment on branch push —
 
 ### Job 1: Format Check
 
-**Tools**: isort 7.0.0, black 26.3.1
+**Tools**: isort 9.0.2, black 26.12.0
 
 **What it checks**:
 - Import ordering consistency (isort)
@@ -189,7 +189,7 @@ extend-exclude =
 
 ### Job 3: STIX-ID Linter
 
-**Tools**: pylint 3.3.1 + custom vendored plugin
+**Tools**: pylint 4.2.1 + custom vendored plugin
 
 **Location**: `shared/pylint_plugins/check_stix_plugin/`
 
@@ -516,14 +516,14 @@ flake8 --ignore=E,W .
 
 | Tool | CI version (`ci.yml`) | Local version (`requirements-dev.txt`) | Purpose | Config |
 |------|---------|---------|---------|--------|
-| isort | 7.0.0 | 5.13.2 | Sort imports | pyproject.toml |
-| black | 26.3.1 | 26.3.1 | Format code | pyproject.toml (line-length: 88) |
-| flake8 | >=7,<8 | >=7,<8 | Basic linting | .flake8 (ignores E, W) |
-| pylint | 3.3.1 | 3.3.1 | Deep linting | Vendored STIX plugin |
-| astroid | 3.3.5 | 3.3.5 | AST parsing | - |
-| pytest | 9.0.3 (`tests/test-requirements.txt`) | 9.0.3 (`tests/test-requirements.txt`) | Unit tests | pyproject.toml |
+| isort | 9.0.2 | 9.0.2 | Sort imports | pyproject.toml |
+| black | 26.12.0 | 26.12.0 | Format code | pyproject.toml (line-length: 88) |
+| flake8 | 7.5.0 | 7.5.0 | Basic linting | .flake8 (ignores E, W) |
+| pylint | 4.2.1 | 4.2.1 | Deep linting | Vendored STIX plugin |
+| astroid | 4.4.2 | 4.4.2 | AST parsing | - |
+| pytest | 9.2.0 (`tests/test-requirements.txt`) | 9.2.0 (`tests/test-requirements.txt`) | Unit tests | pyproject.toml |
 
-**isort version note**: CI's `format` job installs isort 7.0.0 in its own venv (no pylint alongside it). Locally, `requirements-dev.txt` pins isort **5.13.2** instead — pylint 3.3.1 declares `isort<6`, so a single local venv running both isort and pylint needs isort 5.x; black-profile output is functionally identical between the two for this codebase's import shapes (per the comment in `requirements-dev.txt`). This is an intentional, documented deviation, not drift — CI still runs the split-venv 7.0.0 check.
+The two columns are kept the same: bump `ci.yml` and `requirements-dev.txt` together. The code also goes to `OpenCTI-Platform/connectors`, whose CI checks it with its own versions (`ci-requirements.txt` there), so check that isort and black give the same result with those.
 
 ### Formatting Standards
 
@@ -538,7 +538,7 @@ To replicate CI exactly:
 
 ```bash
 # Install exact versions
-pip install isort==7.0.0 black==26.3.1 'flake8>=7,<8' pylint==3.3.1 astroid==3.3.5
+pip install -r requirements-dev.txt -r tests/test-requirements.txt
 
 # Run the 5-job equivalent
 make format && make test && make lint
@@ -846,12 +846,12 @@ curl -fsSL "https://raw.githubusercontent.com/OpenCTI-Platform/connectors/<commi
 
 ### Step-by-Step
 
-1. Open a PR from `develop` (or a `chore/release-*` branch cut from it) into `main`. Bump `version` in `pyproject.toml` in it.
+1. Open a PR from `develop` (or a `chore/release-*` branch cut from it) into `main`. Bump `version` in `pyproject.toml` in it, or in the last PR into `develop`.
 2. Put one label on the PR: `release:major`, `release:minor`, `release:patch`, or `release:skip` to merge without releasing. No label means patch.
 3. Merge with a **merge commit**, so `main` and `develop` keep a shared history. This publishes the release: `auto-tag.yml` pushes the tag and `release.yml` runs.
 4. Check the Release run is green, then replace the generated notes with a user-facing changelog: `gh release edit vX.Y.Z --notes-file notes.md`.
 5. Verify the image: `make qa-up` with `WHISPER_CONNECTOR_VERSION=vX.Y.Z`.
-6. Open a PR from `main` back into `develop` and merge it with a merge commit. The version bump exists only on `main` until then, and the next release PR would conflict on it.
+6. If the version was bumped on a `chore/release-*` branch, open a PR from `main` back into `develop` and merge it with a merge commit. The version bump exists only on `main` until then, and the next release PR would conflict on it.
 
 ### Prerelease
 

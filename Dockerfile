@@ -25,10 +25,16 @@ COPY src/requirements.txt ./
 # git is needed to install connectors-sdk from its git+https requirement
 # (it ships from the OpenCTI-Platform/connectors monorepo, not PyPI). It lives
 # in the throwaway .build-deps package so it isn't in the final image.
-RUN apk add --no-cache libmagic libffi && \
+# The base image can lag behind Alpine's security fixes, hence the upgrade. pip and
+# setuptools only install packages. Nothing imports them at run time, so they are
+# removed from the final image together with the copy ensurepip carries.
+RUN apk upgrade --no-cache && \
+    apk add --no-cache libmagic libffi && \
     apk add --no-cache --virtual .build-deps gcc musl-dev libffi-dev git && \
     pip install --no-cache-dir -r requirements.txt && \
-    apk del .build-deps
+    apk del .build-deps && \
+    pip uninstall -y setuptools pip && \
+    rm -rf /usr/local/lib/python3.12/ensurepip
 
 COPY src/ ./src/
 COPY healthcheck.sh ./

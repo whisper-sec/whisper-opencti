@@ -55,7 +55,7 @@ wins.
 
 An IP or domain with a verdict that has the coverage `malicious-evidenced`
 and a level at or above `WHISPER_INDICATOR_MIN_LEVEL` gets an Indicator with
-a STIX pattern, a `whisper:<level>` label, `x_opencti_score` 30, 50, 75 or 90
+a STIX pattern, the label `whisper:malicious-evidenced`, `x_opencti_score` 30, 50, 75 or 90
 for `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, and a `based-on` relationship to the
 observable. OpenCTI sets the confidence itself. Verdicts with the coverage
 `known-clean` or `ambiguous` never create one.
