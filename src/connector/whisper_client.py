@@ -3,6 +3,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 import requests
@@ -32,13 +33,27 @@ QUOTA_QUERY = "CALL whisper.quota()"
 CLIENT_NAME = "whisper-opencti"
 
 
-def _client_version() -> str:
-    """Connector version, as the image build stamps it into the environment.
+def _installed_version(package: str) -> str | None:
+    """Version of an installed package, or None when it is not installed."""
+    try:
+        return version(package)
+    except PackageNotFoundError:
+        return None
 
-    The Dockerfile sets ``CONNECTOR_VERSION`` from its ``VERSION`` build arg
-    (default ``dev``); a source run without it reports ``dev`` as well.
+
+# The OpenCTI connectors image sets no CONNECTOR_VERSION, but each of its
+# releases pins pycti to the OpenCTI release it ships with.
+_PYCTI_VERSION = _installed_version("pycti")
+
+
+def _client_version() -> str:
+    """Connector version sent in the request headers.
+
+    The whisper-opencti Dockerfile sets ``CONNECTOR_VERSION`` from its
+    ``VERSION`` build arg (default ``dev``). An image or a source run that sets
+    none reports the installed pycti version instead, and ``dev`` without one.
     """
-    return os.environ.get("CONNECTOR_VERSION") or "dev"
+    return os.environ.get("CONNECTOR_VERSION") or _PYCTI_VERSION or "dev"
 
 
 @dataclass(frozen=True)
