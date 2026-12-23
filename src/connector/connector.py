@@ -9,6 +9,7 @@ from src.connector.converter_to_stix import build_bundle
 from src.connector.enrichment import Enrichment, enrich
 from src.connector.exceptions import (
     StixMappingError,
+    WhisperClientError,
     WhisperTlpError,
 )
 from src.connector.lookups import LookupRun
@@ -138,7 +139,16 @@ class WhisperConnector:
             # playbook_compatible=True contract.
             return self._send_passthrough_bundle(stix_objects)
 
-        sent, status = self._enrich_observable(observable, stix_objects)
+        try:
+            sent, status = self._enrich_observable(observable, stix_objects)
+        except (WhisperClientError, StixMappingError):
+            # A spent quota, a rejected key, an outage or an unmappable answer,
+            # all raised before any bundle went out. The work still ends in
+            # error, but a playbook stalls unless it gets its bundle back. A
+            # failed send raises neither, so it is never sent a second time.
+            if not data.get("event_type"):
+                self._send_passthrough_bundle(stix_objects)
+            raise
         return status if sent else self._nothing_added(status, data, stix_objects)
 
     def _nothing_added(self, status: str, data: dict, stix_objects: list) -> str:
