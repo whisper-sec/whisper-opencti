@@ -16,7 +16,9 @@ Create a dedicated API key for the connector on the
 only here. Usage is then reported per integration, and you can revoke the
 connector's access without touching your other keys. Every request also
 carries `User-Agent: whisper-opencti/<version>`, `X-Whisper-Client:
-whisper-opencti` and `X-Whisper-Client-Version: <version>`.
+whisper-opencti` and `X-Whisper-Client-Version: <version>`. The connector only
+reads: every query sends `X-Whisper-Read-Only: true`, and the API then refuses
+anything that writes.
 
 ## OpenCTI settings
 
@@ -81,10 +83,12 @@ source assessed it and found it clean, as for a public resolver or CDN) or
 invalid value stops the connector at startup.
 
 `valid_from` is the last listing time. OpenCTI expires an Indicator a fixed
-time after `valid_from`, so counting from the first listing would let a value
-that has been listed for months arrive expired. The first listing date is in
-the description. If the level changes, the outdated `whisper:<level>` label is
-removed. An Indicator is not revoked when a later enrichment finds a lower
+time after `valid_from`, so counting from the first listing would let a
+value that has been listed for months arrive expired. The first listing date
+is in the description. The score carries the level and changes with it. The
+label `whisper:malicious-evidenced` is the same for every level. Versions
+1.2.0 and 1.2.1 used a `whisper:<level>` label, which later versions leave
+in place. An Indicator is not revoked when a later enrichment finds a lower
 verdict. It expires through OpenCTI's own decay rules.
 
 | Level | Score on the Indicator |

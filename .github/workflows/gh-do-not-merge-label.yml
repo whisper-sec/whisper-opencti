@@ -10,6 +10,8 @@ on:
   pull_request:
     types: [opened, reopened, labeled, unlabeled, synchronize]
 
+permissions: {}
+
 jobs:
   do-not-merge:
     name: Block merge if "do not merge" label is present
