@@ -236,7 +236,7 @@ def test_changes_go_out_in_a_bundle_of_their_own(helper, client):
         _in_opencti("examp1e.com", "whisper-severity:medium")
     ]
     imported, changes = _run(helper, client)
-    assert "indicator--examp1e.com" in {o["id"] for o in imported}
+    assert any(o["id"] == "indicator--examp1e.com" for o in imported)
     assert [o["id"] for o in changes] == ["indicator--examp1e.com"]
 
 
