@@ -206,9 +206,9 @@ A web-link lookup is skipped when the seed's own `webOutLinks` or `webInLinks` i
 **Behaviour details**
 
 - **Created when** the verdict's coverage is `malicious-evidenced` and its level is at least `WHISPER_INDICATOR_MIN_LEVEL` (`LOW`, `MEDIUM` default, `HIGH`, `CRITICAL`). `known-clean` and `ambiguous` never create one, whatever the level. `OFF` creates none. A node with no level creates none.
-- **Shape**: pattern `[ipv4-addr:value = '...']` (or `ipv6-addr`, `domain-name`), name the value, `x_opencti_score` 30, 50, 75 or 90 for `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, label `whisper:<level>`, `valid_from` the last listing time (`threatLastSeen`) or now, and `x_opencti_main_observable_type`. The first listing date is in the description (`First listed on <date>.`). OpenCTI expires an Indicator a fixed time after `valid_from`, so counting from the first listing would let a value that has been listed for months arrive expired. `confidence` is not set, because OpenCTI derives it from the connector's user. The type is `malicious-activity` from score 75, else `anomalous-activity`. The engine's own score is not used, because it is open-ended.
+- **Shape**: pattern `[ipv4-addr:value = '...']` (or `ipv6-addr`, `domain-name`), name the value, `x_opencti_score` 30, 50, 75 or 90 for `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, label `whisper:malicious-evidenced`, `valid_from` the last listing time (`threatLastSeen`) or now, and `x_opencti_main_observable_type`. The first listing date is in the description (`First listed on <date>.`). OpenCTI expires an Indicator a fixed time after `valid_from`, so counting from the first listing would let a value that has been listed for months arrive expired. `confidence` is not set, because OpenCTI derives it from the connector's user. The type is `malicious-activity` from score 75, else `anomalous-activity`. The engine's own score is not used, because it is open-ended.
 - **ID**: `pycti.Indicator.generate_id(pattern)`. A re-enrichment updates it and it merges with an Indicator another connector made for the same value.
-- **Label update**: `replace_label` adds an `opencti_upsert_operations` entry that removes the other `whisper:<level>` labels, so an Indicator that moved from medium to high does not carry both.
+- **One label for every level**: an import only adds labels, so a level in the label would stay behind when the level changes. The score carries the level. `opencti_upsert_operations` could remove a label, but OpenCTI refuses the whole update to an account without the bypass right, and the default `Connectors` group does not have it.
 - **No revocation**: a later enrichment that finds a lower verdict, or none, does not revoke or delete the Indicator. It expires through OpenCTI's own decay rules.
 
 ### Specification: Intrusion Sets
@@ -314,7 +314,7 @@ A level the graph does not give prints no line in any of these notes.
 ### Specification: Cypher over HTTPS with API-Key Auth
 
 - **Trigger**: `WhisperClient.execute_cypher(query)`.
-- **Third parties**: `POST {api_url}/api/query`, headers `X-API-Key`, `Content-Type`, `Accept`, `User-Agent: whisper-opencti/<version>`, `X-Whisper-Client`, `X-Whisper-Client-Version`. Body `{"query": ..., "params": {}}`. Default timeout 30 seconds. The key is never logged.
+- **Third parties**: `POST {api_url}/api/query`, headers `X-API-Key`, `Content-Type`, `Accept`, `User-Agent: whisper-opencti/<version>`, `X-Whisper-Client`, `X-Whisper-Client-Version`, `X-Whisper-Read-Only: true`. Body `{"query": ..., "params": {}}`. Default timeout 30 seconds. The key is never logged.
 - **State changes**: none (read-only Cypher).
 
 **Behaviour details**
@@ -395,15 +395,15 @@ A level the graph does not give prints no line in any of these notes.
 ### Specification: Import Each Brand's Lookalikes
 
 - **Trigger**: `python -m src.feed_main`, then every `CONNECTOR_DURATION_PERIOD` (default six hours).
-- **Effect**: one work item and one bundle per brand. `GET /brands` lists the brands when `WHISPER_BRANDS` is empty, `GET /brands/{brand}/stix` returns the objects.
+- **Effect**: one work item per brand, with one bundle for the import and a second one when stored Indicators have to change. `GET /brands` lists the brands when `WHISPER_BRANDS` is empty, `GET /brands/{brand}/stix` returns the objects.
 
 **Behaviour details**
 
 - **Selection**: Indicators at or above `WHISPER_BRAND_MIN_SEVERITY` (`medium` default, or `high`) and what their relationships lead to. The bare domains the feed lists below medium are dropped.
 - **IDs** come from the feed, so a second import updates the same objects.
-- **Score**: 50, 75 or 90 for medium, high or critical. **Labels**: `whisper-brand:`, `whisper-severity:`, `whisper-type:`, `whisper-status:`. A changed severity or status removes its old label (`replace_label`).
+- **Score**: 50, 75 or 90 for medium, high or critical. **Labels**: `whisper-brand:`, `whisper-severity:`, `whisper-type:`, `whisper-status:`. A severity or status label that no longer holds is removed with a patch in the next run.
 - **`valid_from`** is the feed's `modified` time, because OpenCTI counts the expiry from it.
-- **Dropped lookalikes**: an active Indicator with the brand's label that the feed no longer reports is revoked and labelled `whisper-status:closed`. One that also has a `whisper:<level>` label is left alone. A closed one the feed reports again is reactivated. An Indicator an analyst revoked has no `closed` label and is not reactivated, but OpenCTI itself restarts it when its score changes.
+- **Dropped lookalikes**: an active Indicator with the brand's label that the feed no longer reports is revoked and labelled `whisper-status:closed`. One that also has a label starting with `whisper:`, from the enrichment connector, is left alone. A closed one the feed reports again is reactivated and loses the `closed` label. An Indicator an analyst revoked has no `closed` label and is not reactivated, but OpenCTI itself restarts it when its score changes.
 - **Failures**: a brand that cannot be read becomes a failed work item with the reason. The others are still imported. A rejected key or a rate limit ends the loop. The run then raises, so `last_run` is not saved. Nothing is revoked for a brand that could not be read.
 - **Key**: sent as `X-API-Key`, never logged.
 

@@ -113,7 +113,7 @@ also accepted in a mounted `config.yml` (see
 | Env var | Required | Default | Description |
 | --- | --- | --- | --- |
 | `OPENCTI_URL` | yes | - | URL of your OpenCTI platform reachable from the connector container, e.g. `http://opencti:8080`. |
-| `OPENCTI_TOKEN` | yes | - | Token of an OpenCTI user with permission to write observables and relationships. Don't reuse the admin token in production. |
+| `OPENCTI_TOKEN` | yes | - | Token of a dedicated OpenCTI user. The default `Connectors` group gives it every permission the connector needs. Don't use the admin token. |
 
 ### Base Connector Configuration
 
@@ -529,7 +529,7 @@ and its level is at least `WHISPER_INDICATOR_MIN_LEVEL`:
 
 The Indicator has a STIX pattern (`[ipv4-addr:value = '...']`,
 `[ipv6-addr:value = '...']` or `[domain-name:value = '...']`), the score
-above, the label `whisper:<level>`,
+above, the label `whisper:malicious-evidenced`,
 `valid_from` set to the last listing time (or now), and a `based-on`
 relationship to the observable. OpenCTI expires an Indicator a fixed time after
 `valid_from`. Counting from the first listing would let a value that has been
@@ -537,10 +537,12 @@ listed for months arrive expired. The first listing date is in the Indicator's
 description. OpenCTI sets the confidence itself.
 
 The ID comes from the pattern, so a re-enrichment updates the Indicator and it
-merges with one another connector made for the same value. If the level
-changed, the outdated `whisper:<level>` label is removed. An Indicator is not
-revoked when a later enrichment finds a lower verdict. It expires through
-OpenCTI's own decay rules.
+merges with one another connector made for the same value. A changed level
+changes the score. An Indicator is not revoked when a later enrichment finds a
+lower verdict. It expires through OpenCTI's own decay rules.
+
+Versions 1.2.0 and 1.2.1 put the level in the label (`whisper:<level>`). Later
+versions leave such a label in place, so read the level from the score.
 
 A verdict with the coverage `known-clean` or `ambiguous`
 never creates an Indicator, whatever its level. Neither does a node with no
@@ -619,7 +621,7 @@ Start a second container from the image with another entry point and its own
 
 ```yaml
   connector-whisper-brand-protection:
-    image: ghcr.io/whisper-sec/whisper-opencti:v1.2.1
+    image: ghcr.io/whisper-sec/whisper-opencti:v1.2.2
     entrypoint: ["python", "-m", "src.feed_main"]
     restart: unless-stopped
     environment:
@@ -665,7 +667,7 @@ out.
 | Time of the last scan | `valid_from`, from which OpenCTI counts the expiry |
 
 Later imports update the same objects. When a lookalike changes severity or
-status, its old label is removed. When the feed no longer reports one, because
+status, the next import removes its old label. When the feed no longer reports one, because
 someone dismissed it or its severity dropped, its Indicator is revoked and gets
 the label `whisper-status:closed`. If the feed reports it again, the Indicator
 is reactivated. An Indicator you revoke yourself stays revoked, unless its

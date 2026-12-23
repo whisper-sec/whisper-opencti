@@ -27,7 +27,6 @@ from src.connector.converter_to_stix import (
     AUTHOR_ID,
     LEVEL_SCORE,
     WHISPER_AUTHOR,
-    replace_label,
 )
 from src.connector.exceptions import (
     WhisperAuthError,
@@ -50,24 +49,17 @@ CLOSED = "closed"
 # A bundle holds every lookalike of the brand and can run to several megabytes.
 _TIMEOUT = 120.0
 
-# Feed property → prefix of the label it becomes, and the values that can
-# change from one import to the next.
-_LABELS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "x_whisper_brand": ("whisper-brand", ()),
-    "x_whisper_severity": ("whisper-severity", ("medium", "high")),
-    "x_whisper_type": ("whisper-type", ()),
-    "x_whisper_status": (
-        "whisper-status",
-        (
-            "needs-review",
-            "watching",
-            "escalated",
-            "takedown-requested",
-            "taken-down",
-            CLOSED,
-        ),
-    ),
+# Feed property → prefix of the label it becomes.
+_LABELS: dict[str, str] = {
+    "x_whisper_brand": "whisper-brand",
+    "x_whisper_severity": "whisper-severity",
+    "x_whisper_type": "whisper-type",
+    "x_whisper_status": "whisper-status",
 }
+
+# Labels that hold one value at a time. An import only ever adds labels, so the
+# value an Indicator no longer has is removed with a patch.
+_REPLACED = ("whisper-severity:", "whisper-status:")
 
 _OBSERVABLE_TYPES: dict[str, str] = {
     "domain-name": "Domain-Name",
@@ -215,81 +207,91 @@ class BrandFeedProcessor(
         for brand, objects in data:
             self.work_name = f"Whisper Brand Protection: {brand}"
             kept = select_objects(objects, min_severity)
-            reported = {o["pattern"] for o in kept if o["type"] == "indicator"}
-            changes = [
-                *self._close_unreported(brand, reported),
-                *self._reopen_reported(brand, reported),
-            ]
+            changes = self._changes(brand, kept)
             self.logger.info(
                 "Brand feed read",
                 meta={
                     "brand": brand,
                     "indicators": sum(o["type"] == "indicator" for o in kept),
                     "objects": len(kept),
-                    "revoked_or_reopened": len(changes),
+                    "changed": len(changes),
                 },
             )
-            if kept or changes:
-                yield [WHISPER_AUTHOR, *(_to_opencti(o) for o in kept), *changes]
+            if kept:
+                yield [WHISPER_AUTHOR, *(_to_opencti(o) for o in kept)]
+            # A bundle of their own: of two entries for one Indicator in the
+            # same bundle, pycti sends only the last.
+            if changes:
+                yield changes
 
-    def _close_unreported(self, brand: str, reported: set[str]) -> list[dict]:
-        """Revoke the Indicators of lookalikes the feed no longer reports.
+    def _changes(self, brand: str, kept: list[dict]) -> list[dict]:
+        """What an import cannot change on the Indicators of an earlier run.
 
-        One that the enrichment connector also flagged keeps standing: it was
-        found on threat feeds, whatever its owner thinks of the likeness.
+        - A lookalike the feed no longer reports is revoked. One that the
+          enrichment connector also flagged keeps standing: it was found on
+          threat feeds, whatever its owner thinks of the likeness.
+        - One that an earlier run revoked and the feed reports again is
+          reactivated.
+        - A severity or status label that no longer holds is removed.
         """
-        gone = [
-            indicator
-            for indicator in self._imported(brand, revoked=False)
-            if indicator["pattern"] not in reported
-            and not any(
-                label["value"].startswith("whisper:")
-                for label in indicator.get("objectLabel") or []
-            )
-        ]
-        if not gone:
-            return []
-        closed = self.helper.api.label.read_or_create_unchecked(
-            value=_label("x_whisper_status", CLOSED)
-        )
-        mark = {"key": "objectLabel", "operation": "add", "value": [closed["id"]]}
-        return [_set_revoked(indicator, True, mark) for indicator in gone]
+        reported = {o["pattern"]: _labels(o) for o in kept if o["type"] == "indicator"}
+        closed = _label("x_whisper_status", CLOSED)
+        closed_id = None
+        changes = []
+        for indicator in self._imported(brand):
+            labels = {o["value"]: o["id"] for o in indicator["objectLabel"]}
+            patch: list[dict] = []
+            if indicator["pattern"] in reported:
+                if indicator["revoked"] and closed in labels:
+                    patch.append({"key": "revoked", "value": [False]})
+                outdated = [
+                    label_id
+                    for value, label_id in labels.items()
+                    if value.startswith(_REPLACED)
+                    and value not in reported[indicator["pattern"]]
+                ]
+                if outdated:
+                    patch.append(_label_change("remove", outdated))
+            elif not indicator["revoked"] and not any(
+                value.startswith("whisper:") for value in labels
+            ):
+                closed_id = closed_id or self._label_id(closed)
+                patch = [
+                    {"key": "revoked", "value": [True]},
+                    _label_change("add", [closed_id]),
+                ]
+            if patch:
+                changes.append(_patch(indicator, patch))
+        return changes
 
-    def _reopen_reported(self, brand: str, reported: set[str]) -> list[dict]:
-        """Reactivate what an earlier import revoked and the feed reports again."""
-        closed = self._imported(
-            brand, revoked=True, label=_label("x_whisper_status", CLOSED)
-        )
-        return [_set_revoked(i, False) for i in closed if i["pattern"] in reported]
+    def _label_id(self, value: str) -> str:
+        return self.helper.api.label.read_or_create_unchecked(value=value)["id"]
 
-    def _imported(
-        self, brand: str, *, revoked: bool, label: str | None = None
-    ) -> list[dict]:
+    def _imported(self, brand: str) -> list[dict]:
         """The Indicators in OpenCTI that carry the brand's label.
 
         The label is what identifies them. A filter on the author matches
         nothing here: OpenCTI resolves label ids in a filter, but not the
         STIX id of an author.
         """
-        labels = [_label("x_whisper_brand", brand), *([label] if label else [])]
-        filters = [
-            {"key": "revoked", "values": [str(revoked).lower()]},
-            *(
-                {"key": "objectLabel", "values": [pycti.Label.generate_id(value)]}
-                for value in labels
-            ),
-        ]
+        label = _label("x_whisper_brand", brand)
         found = self.helper.api.indicator.list(
-            filters={"mode": "and", "filters": filters, "filterGroups": []},
-            customAttributes="id standard_id pattern objectLabel { id value }",
+            filters={
+                "mode": "and",
+                "filters": [
+                    {"key": "objectLabel", "values": [pycti.Label.generate_id(label)]}
+                ],
+                "filterGroups": [],
+            },
+            customAttributes="id standard_id pattern revoked objectLabel { id value }",
             getAll=True,
         )
-        # What comes back gets revoked or reactivated, so make sure that no
-        # Indicator of another source is among it.
+        # What comes back gets changed, so make sure that no Indicator of
+        # another source is among it.
         return [
             indicator
             for indicator in found
-            if set(labels) <= {o["value"] for o in indicator.get("objectLabel") or []}
+            if label in {o["value"] for o in indicator.get("objectLabel") or []}
         ]
 
 
@@ -333,21 +335,31 @@ def _score(indicator: dict) -> int:
 
 def _label(key: str, value: object) -> str:
     # OpenCTI stores labels in lowercase and builds their id from that.
-    return f"{_LABELS[key][0]}:{value}".lower()
+    return f"{_LABELS[key]}:{value}".lower()
 
 
-def _set_revoked(indicator: dict, revoked: bool, *also: dict) -> dict:
-    """A change to one field of an Indicator that is already in OpenCTI.
+def _labels(indicator: dict) -> list[str]:
+    return [_label(key, indicator[key]) for key in _LABELS if indicator.get(key)]
 
-    A plain import cannot do this: OpenCTI ignores ``revoked`` on an Indicator
-    whose score did not change.
+
+def _label_change(operation: str, label_ids: list[str]) -> dict:
+    return {"key": "objectLabel", "operation": operation, "value": label_ids}
+
+
+def _patch(indicator: dict, changes: list[dict]) -> dict:
+    """Changes to single fields of an Indicator that is already in OpenCTI.
+
+    A plain import cannot make them: it only adds labels, and OpenCTI ignores
+    ``revoked`` on an Indicator whose score did not change.
+    ``opencti_upsert_operations`` could, but OpenCTI refuses the whole update
+    to an account without the bypass right, which a connector should not have.
     """
     return {
         "type": "indicator",
         "spec_version": "2.1",
         "id": indicator["standard_id"],
         "opencti_operation": "patch",
-        "opencti_field_patch": [{"key": "revoked", "value": [revoked]}, *also],
+        "opencti_field_patch": changes,
     }
 
 
@@ -364,17 +376,8 @@ def _to_opencti(stix_object: dict) -> dict:
         # OpenCTI expires an Indicator a fixed time after ``valid_from``, and
         # the feed sets that to the day the lookalike was first seen.
         "valid_from": stix_object.get("modified") or stix_object.get("valid_from"),
-        "labels": [_label(k, stix_object[k]) for k in _LABELS if stix_object.get(k)],
+        "labels": _labels(stix_object),
     }
-    outdated = [
-        operation
-        for key, (prefix, values) in _LABELS.items()
-        if values and stix_object.get(key)
-        for operation in replace_label(prefix, str(stix_object[key]), values)[
-            "opencti_upsert_operations"
-        ]
-    ]
-    result["opencti_upsert_operations"] = outdated
     match = _PATTERN_TYPE_RE.match(str(stix_object.get("pattern") or ""))
     observable_type = _OBSERVABLE_TYPES.get(match.group(1)) if match else None
     if observable_type:

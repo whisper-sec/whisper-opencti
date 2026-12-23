@@ -99,7 +99,7 @@ not block the rest of the enrichment.
 An IP or domain, seed or neighbour, gets an Indicator when its verdict has the
 coverage `malicious-evidenced` and a level at or above
 `WHISPER_INDICATOR_MIN_LEVEL` (see [Configuration](./configuration.md)). The
-Indicator has a pattern, a score, a `whisper:<level>` label and a `based-on`
+Indicator has a pattern, a score, the label `whisper:malicious-evidenced` and a `based-on`
 relationship to the observable. Threat actors the graph names become Intrusion
 Sets linked to the seed. The Indicator's `valid_from` is the last listing time, and an Indicator is not revoked if a later verdict is lower; it expires through OpenCTI's own decay rules. Techniques appear only in the threat intelligence
 note.
