@@ -35,6 +35,7 @@ whisper-opencti` and `X-Whisper-Client-Version: <version>`.
 | `CONNECTOR_SCOPE` | No | `IPv4-Addr,IPv6-Addr,Domain-Name,Autonomous-System` | Entity types the connector responds to. Adding unsupported types (for example `Url`) doesn't break anything; those enrichments just return a "not supported" status. |
 | `CONNECTOR_AUTO` | No | `false` | If `true`, OpenCTI enriches every new in-scope observable automatically. See the caution below before enabling. |
 | `CONNECTOR_LOG_LEVEL` | No | `error` | One of `debug`, `info`, `warning`, `error`. `info` is a good operational default; it includes rate-limit events. |
+| `CONNECTOR_MAX_TLP` | No | `TLP:AMBER+STRICT` | The highest TLP marking the connector will enrich. See [The TLP gate](#the-tlp-gate). |
 
 > `CONNECTOR_AUTO=true` means every observable your feeds create triggers
 > Whisper queries. On a busy platform that adds up fast. Leave it `false`
@@ -47,13 +48,12 @@ whisper-opencti` and `X-Whisper-Client-Version: <version>`.
 | --- | --- | --- | --- |
 | `WHISPER_API_URL` | Yes | – | Base URL of the WhisperGraph API: `https://graph.whisper.security`. The connector POSTs Cypher to `<url>/api/query`. |
 | `WHISPER_API_KEY` | Yes | – | Your Whisper API key. Spaces and newlines around it are ignored, so a key read from a secret file works. |
-| `WHISPER_MAX_TLP` | No | `TLP:AMBER+STRICT` | The highest TLP marking the connector will enrich. See below. |
 | `WHISPER_INDICATOR_MIN_LEVEL` | No | `MEDIUM` | Lowest Whisper verdict level that also creates an Indicator for an IP address or domain. One of `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, `OFF`. See below. |
 
 ## The TLP gate
 
 Enriching an observable sends its value to the Whisper API. If an
-observable carries a TLP marking above `WHISPER_MAX_TLP`, the connector
+observable carries a TLP marking above `CONNECTOR_MAX_TLP`, the connector
 skips it before any query is made and reports the skip as the work
 status in OpenCTI.
 
@@ -63,7 +63,13 @@ Accepted values: `TLP:WHITE`, `TLP:CLEAR`, `TLP:GREEN`, `TLP:AMBER`,
 
 The default, `TLP:AMBER+STRICT`, lets everything through except
 `TLP:RED`. Tighten it if your sharing agreements require that marked
-indicators never leave the platform.
+indicators never leave the platform. A value that is not in the list stops the
+connector at startup.
+
+`WHISPER_MAX_TLP` is the former name of this setting. It still works and logs a
+warning. If both are set, `CONNECTOR_MAX_TLP` counts. Versions up to v1.2.0 of
+the image from Whisper's own registry, and public images before 7.261014.0, only
+read `WHISPER_MAX_TLP`.
 
 ## Indicators
 
