@@ -125,6 +125,12 @@ also accepted in a mounted `config.yml` (see
 | `CONNECTOR_SCOPE` | no | `IPv4-Addr,IPv6-Addr,Domain-Name,Autonomous-System` | Which entity types this connector responds to. Adding types that the connector doesn't actually support (e.g. `Url`, `StixFile`) just produces "not supported" log lines. |
 | `CONNECTOR_AUTO` | no | `false` | If `true`, OpenCTI automatically enriches every new in-scope observable. Leave `false` until you're confident about Whisper API quota. |
 | `CONNECTOR_LOG_LEVEL` | no | `error` | One of `debug`, `info`, `warning`, `error`. |
+| `CONNECTOR_MAX_TLP` | no | `TLP:AMBER+STRICT` | Highest TLP marking the connector will enrich. Observables marked above it are skipped with a `WhisperTlpError` status and never sent to Whisper. Allowed values: `TLP:WHITE`, `TLP:CLEAR`, `TLP:GREEN`, `TLP:AMBER`, `TLP:AMBER+STRICT`, `TLP:RED`. Any other value stops the connector at startup. |
+
+`WHISPER_MAX_TLP` is the former name of `CONNECTOR_MAX_TLP`. It still works and
+logs a warning. If both are set, `CONNECTOR_MAX_TLP` counts. Versions up to
+v1.2.0 of the image from this repository, and public images before 7.261014.0,
+only read `WHISPER_MAX_TLP`.
 
 ### Whisper-Specific Configuration
 
@@ -132,7 +138,6 @@ also accepted in a mounted `config.yml` (see
 | --- | --- | --- | --- |
 | `WHISPER_API_URL` | yes | - | Base URL of the Whisper graph API, typically `https://graph.whisper.security`. The connector POSTs Cypher queries to `<api_url>/api/query`. |
 | `WHISPER_API_KEY` | yes | - | Your Whisper API key. Sent in the `X-API-Key` header on every request. Never logged. Spaces and newlines around the key are ignored, so a key read from a secret file works. Use a dedicated key for this connector: create one on the [API keys page](https://console.whisper.security/api-keys). |
-| `WHISPER_MAX_TLP` | no | `TLP:AMBER+STRICT` | Maximum TLP marking the connector will enrich. Observables marked above this level are skipped with a `WhisperTlpError` status. Allowed values: `TLP:WHITE`, `TLP:CLEAR`, `TLP:GREEN`, `TLP:AMBER`, `TLP:AMBER+STRICT`, `TLP:RED`. |
 | `WHISPER_INDICATOR_MIN_LEVEL` | no | `MEDIUM` | Lowest Whisper verdict level that also creates an Indicator for an IP address or domain. One of `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, `OFF`. `OFF` creates none. A verdict with the coverage `known-clean` or `ambiguous` never gets one. See [Indicators and Threat Actors](#indicators-and-threat-actors). |
 
 ## Deployment
@@ -382,7 +387,7 @@ list.
 For each enrichment request the connector:
 
 1. Receives the observable from OpenCTI, checks its TLP marking against
-   `WHISPER_MAX_TLP` and its type against the supported list. A playbook step
+   `CONNECTOR_MAX_TLP` and its type against the supported list. A playbook step
    always gets its bundle back (see [Playbooks](#playbooks)).
 2. Reads the key's quota with `whisper.quota()`. The read is not charged. A
    spent quota stops the enrichment with a message naming the limit and when
@@ -604,17 +609,17 @@ the catalog changes.
 
 ## Brand Protection Feed Import
 
-If you track brands in Whisper Brand Protection, the same image can import the
-lookalike domains Whisper finds for them. This is a connector of its own: it
-registers in OpenCTI as an external import, next to the enrichment connector,
-and runs on a schedule.
+If you track brands in Whisper Brand Protection, the image from this repository
+can also import the lookalike domains Whisper finds for them. This is a connector of
+its own: it registers in OpenCTI as an external import, next to the enrichment
+connector, and runs on a schedule.
 
 Start a second container from the image with another entry point and its own
 `CONNECTOR_ID`:
 
 ```yaml
   connector-whisper-brand-protection:
-    image: opencti/connector-whisper:latest
+    image: ghcr.io/whisper-sec/whisper-opencti:v1.2.1
     entrypoint: ["python", "-m", "src.feed_main"]
     restart: unless-stopped
     environment:
@@ -627,9 +632,9 @@ Start a second container from the image with another entry point and its own
       #- CONNECTOR_DURATION_PERIOD=PT6H
 ```
 
-The feed import ships with connector version 1.2.0. The public image gets it with
-the first OpenCTI release after that version is merged upstream. Until then, use
-the image built from this repository.
+The feed import is in the image built from this repository, from version 1.2.0.
+That image is private: ask Whisper for access. The public image
+`opencti/connector-whisper` holds only the enrichment connector.
 
 | Env var | Required | Default | Description |
 | --- | --- | --- | --- |

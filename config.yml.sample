@@ -9,9 +9,9 @@ connector:
   scope: "IPv4-Addr,IPv6-Addr,Domain-Name,Autonomous-System"
   auto: false
   log_level: "info"
+  # max_tlp: "TLP:AMBER+STRICT"
 
 whisper:
   api_url: "https://graph.whisper.security"
   api_key: "ChangeMe"
-  # max_tlp: "TLP:AMBER+STRICT"
   # indicator_min_level: "MEDIUM"  # LOW, MEDIUM, HIGH, CRITICAL or OFF

@@ -1,16 +1,16 @@
 # Importing Brand Protection Lookalikes
 
-If you track brands in Whisper Brand Protection, the same image can import the
-lookalike domains Whisper finds for them. This is a connector of its own: it
-registers in OpenCTI as an external import, next to the enrichment connector,
-and runs on a schedule.
+If you track brands in Whisper Brand Protection, the image Whisper publishes
+can also import the lookalike domains Whisper finds for them. This is a connector of
+its own: it registers in OpenCTI as an external import, next to the enrichment
+connector, and runs on a schedule.
 
 Start a second container from the image with another entry point and its own
 `CONNECTOR_ID`:
 
 ```yaml
   connector-whisper-brand-protection:
-    image: opencti/connector-whisper:latest
+    image: ghcr.io/whisper-sec/whisper-opencti:<version> # v1.2.0 or later
     entrypoint: ["python", "-m", "src.feed_main"]
     restart: unless-stopped
     environment:
@@ -23,9 +23,10 @@ Start a second container from the image with another entry point and its own
       #- CONNECTOR_DURATION_PERIOD=PT6H
 ```
 
-The feed import ships with connector version 1.2.0. The public image gets it with
-the first OpenCTI release after that version is merged upstream. Until then, use
-the image built from this repository.
+The feed import is in Whisper's own image, from version 1.2.0. That image is
+private: ask Whisper for access and log in as described in
+[Installation](./installation.md). The public image `opencti/connector-whisper`
+holds only the enrichment connector.
 
 | Env var | Required | Default | Description |
 | --- | --- | --- | --- |

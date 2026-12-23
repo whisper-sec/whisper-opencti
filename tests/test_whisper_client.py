@@ -1,3 +1,4 @@
+import importlib.metadata
 import logging
 import traceback
 
@@ -5,6 +6,7 @@ import pytest
 import requests
 import responses
 
+from src.connector import whisper_client
 from src.connector.exceptions import (
     WhisperAuthError,
     WhisperEntitlementError,
@@ -314,13 +316,33 @@ def test_every_request_identifies_the_connector(client, monkeypatch):
 
 
 @responses.activate
-def test_client_version_is_dev_when_the_image_did_not_set_one(client, monkeypatch):
+def test_client_version_is_the_pycti_version_when_the_image_set_none(
+    client, monkeypatch
+):
+    # The OpenCTI connectors image sets no CONNECTOR_VERSION; its release pins
+    # pycti to the OpenCTI version, so that is what the headers report.
     monkeypatch.delenv("CONNECTOR_VERSION", raising=False)
+    responses.add(responses.POST, URL, json=_ok(), status=200)
+    client.execute_cypher("MATCH (n) RETURN n LIMIT 1")
+    headers = responses.calls[0].request.headers
+    pycti_version = importlib.metadata.version("pycti")
+    assert headers["User-Agent"] == f"whisper-opencti/{pycti_version}"
+    assert headers["X-Whisper-Client-Version"] == pycti_version
+
+
+@responses.activate
+def test_client_version_is_dev_without_a_version_or_pycti(client, monkeypatch):
+    monkeypatch.delenv("CONNECTOR_VERSION", raising=False)
+    monkeypatch.setattr(whisper_client, "_PYCTI_VERSION", None)
     responses.add(responses.POST, URL, json=_ok(), status=200)
     client.execute_cypher("MATCH (n) RETURN n LIMIT 1")
     headers = responses.calls[0].request.headers
     assert headers["User-Agent"] == "whisper-opencti/dev"
     assert headers["X-Whisper-Client-Version"] == "dev"
+
+
+def test_installed_version_of_a_missing_package_is_none():
+    assert whisper_client._installed_version("not-an-installed-package") is None
 
 
 # --- Entitlement, quota and rejected keys (issue #115) ------------------------

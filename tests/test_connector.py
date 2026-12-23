@@ -509,7 +509,7 @@ def test_tlp_check_refuses_when_marking_exceeds_max_tlp(helper, client, make_con
     # max_tlp - build a fresh instance via the make_config factory with
     # the lowered TLP ceiling, then feed it a TLP:RED observable. The
     # connector must refuse to enrich, log a warning, and NOT call Whisper.
-    config = make_config(max_tlp="TLP:AMBER")
+    config = make_config(connector_overrides={"max_tlp": "TLP:AMBER"})
     connector = WhisperConnector(helper=helper, config=config, client=client)
     observable = {
         "id": "ipv4--x",
@@ -518,9 +518,29 @@ def test_tlp_check_refuses_when_marking_exceeds_max_tlp(helper, client, make_con
         "objectMarking": [{"definition_type": "TLP", "definition": "TLP:RED"}],
     }
     result = connector._process_message(_v7_payload(observable))
-    assert "exceeds whisper.max_tlp" in result
+    assert "exceeds connector.max_tlp" in result
     helper.send_stix2_bundle.assert_not_called()
     helper.connector_logger.warning.assert_called()
+
+
+def test_tlp_check_refuses_when_any_marking_exceeds_max_tlp(
+    helper, client, make_config
+):
+    # Every TLP of the entity is checked, not only the last one.
+    config = make_config(connector_overrides={"max_tlp": "TLP:AMBER"})
+    connector = WhisperConnector(helper=helper, config=config, client=client)
+    observable = {
+        "id": "ipv4--x",
+        "entity_type": "IPv4-Addr",
+        "observable_value": "8.8.8.8",
+        "objectMarking": [
+            {"definition_type": "TLP", "definition": "TLP:RED"},
+            {"definition_type": "TLP", "definition": "TLP:GREEN"},
+        ],
+    }
+    result = connector._process_message(_v7_payload(observable))
+    assert "'TLP:RED' exceeds connector.max_tlp=amber" in result
+    client.execute_cypher.assert_not_called()
 
 
 def test_tlp_check_allows_marking_at_or_below_max_tlp(connector, client):
@@ -670,7 +690,7 @@ def test_playbook_keeps_the_objects_it_received(connector, helper, graph):
         ({"value": None}, "no value to enrich"),
         (
             {"objectMarking": [{"definition_type": "TLP", "definition": "TLP:RED"}]},
-            "exceeds whisper.max_tlp",
+            "exceeds connector.max_tlp",
         ),
     ],
 )
@@ -678,7 +698,9 @@ def test_playbook_goes_on_when_whisper_adds_nothing(
     helper, client, make_config, observable, status
 ):
     connector = WhisperConnector(
-        helper=helper, config=make_config(max_tlp="TLP:AMBER"), client=client
+        helper=helper,
+        config=make_config(connector_overrides={"max_tlp": "TLP:AMBER"}),
+        client=client,
     )
     seed, returned = _playbook(connector, **observable)
     assert status in returned

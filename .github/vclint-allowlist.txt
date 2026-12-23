@@ -13,3 +13,11 @@
 # "expected ..." phrasing/punctuation has changed upstream before (hyphen vs
 # em dash) and a longer fixed-string pattern silently stops matching.
 VC202: "container_image": "ghcr.io/whisper-sec/whisper-opencti"
+
+# reason: the TLP is checked with the SDK's
+# InternalEnrichmentConnector.is_entity_tlp_allowed(), which calls
+# check_max_tlp() itself. The linter only looks for a direct call and reports
+# the same two errors for the connector's copy on upstream master.
+# tests/test_connector.py covers the check (test_tlp_check_*).
+VC304: TLP extraction found in src/connector/connector.py
+VC320: objectMarking is read but check_max_tlp is never called
