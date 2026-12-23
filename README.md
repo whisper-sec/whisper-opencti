@@ -619,7 +619,7 @@ Start a second container from the image with another entry point and its own
 
 ```yaml
   connector-whisper-brand-protection:
-    image: ghcr.io/whisper-sec/whisper-opencti:v1.2.0
+    image: ghcr.io/whisper-sec/whisper-opencti:v1.2.1
     entrypoint: ["python", "-m", "src.feed_main"]
     restart: unless-stopped
     environment:
